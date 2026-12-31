@@ -1,0 +1,5 @@
+# Nunca versionar secretos ni evidencia de corridas
+.env
+evidencia/
+*.log
+tls/

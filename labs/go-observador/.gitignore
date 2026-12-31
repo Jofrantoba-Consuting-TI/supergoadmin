@@ -1,0 +1,6 @@
+target/
+target-v1/
+evidencia/
+*.log
+target-v2/
+secretos/

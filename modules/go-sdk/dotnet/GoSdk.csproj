@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Jofrantoba.Go.Sdk</AssemblyName>
+    <RootNamespace>Jofrantoba.Go.Sdk</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- La fachada embebible compone contratos + plano de control; los adaptadores reales
+         (Valkey/OpenBao/pool) los inyecta el host, no se imponen en el classpath del SDK. -->
+    <ProjectReference Include="../../go-contracts/dotnet/GoContracts.csproj" />
+    <ProjectReference Include="../../go-control-plane/dotnet/GoControlPlane.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,53 @@
+{
+  "perfil" : "GO-SYM-1",
+  "version" : "0.1.0",
+  "nota" : "Vectores compartidos Java/.NET. La impl de REFERENCIA (Java, 'mvn test') llena los campos 'esperado_*' si estan en GENERAR y reescribe este archivo. Luego .NET ('dotnet run') debe reproducir exactamente los mismos bytes. aead = AES-256-GCM, salida = ciphertext||tag(16). blind_index = HMAC-SHA-256.",
+  "aead" : [ {
+    "id" : "gcm-1",
+    "key_hex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "nonce_hex" : "0a0b0c0d0e0f101112131415",
+    "aad_hex" : "",
+    "plaintext_hex" : "48656c6c6f2d474f",
+    "esperado_ciphertag_hex" : "27d856a404f0903a53f26c255c461bd66b9db19dc2556ffd"
+  }, {
+    "id" : "gcm-2",
+    "key_hex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "nonce_hex" : "101112131415161718191a1b",
+    "aad_hex" : "a0a1a2a3",
+    "plaintext_hex" : "00112233445566778899aabbccddeeff",
+    "esperado_ciphertag_hex" : "7defba250d9c5cc442eca2a6c3a487ac87747c1fa3fc62f91aecb159b8cbbf84"
+  } ],
+  "aead_envelope" : [ {
+    "id" : "env-1",
+    "kid" : "k1",
+    "key_hex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "nonce_hex" : "0a0b0c0d0e0f101112131415",
+    "aad_utf8" : "go/v1|empresa-a|concesion|c-001",
+    "plaintext_hex" : "48656c6c6f2d474f",
+    "esperado_sobre" : "v1.k1.CgsMDQ4PEBESExQV.J9hWpATwkDrHjr8ERLtg0arR9GBMDpr-"
+  } ],
+  "blind_index" : [ {
+    "id" : "bi-1",
+    "key_hex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input_utf8" : "RUC:20123456789",
+    "esperado_hex" : "fc4e9735fe053e3542d2bab6c4c1d9e2dd0875396f1c8e1ef1cd36000403452b"
+  }, {
+    "id" : "bi-2",
+    "key_hex" : "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+    "input_utf8" : "CORREO:test@lab.local",
+    "esperado_hex" : "2d1982aa9b7755cd9dfe224f33a1d9bcdb1ab51dee51940d43273b06dc815e1b"
+  } ],
+  "negativos" : {
+    "nota" : "Conformidad de COMPORTAMIENTO (no de bytes): ambos lenguajes DEBEN rechazar estos casos igual. No lleva 'esperado'; la aserción es 'debe fallar' / 'debe diferir'.",
+    "kid" : "k1",
+    "key_hex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "key_malo_hex" : "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+    "nonce_hex" : "0a0b0c0d0e0f101112131415",
+    "aad_utf8" : "go/v1|empresa-a|concesion|c-001",
+    "aad_alterada_utf8" : "go/v1|empresa-b|concesion|c-001",
+    "plaintext_hex" : "48656c6c6f2d474f",
+    "sobre_malformado" : "v1.k1.solo-tres-campos",
+    "bi_input_a_utf8" : "RUC:20123456789",
+    "bi_input_b_utf8" : "RUC:20123456788"
+  }
+}

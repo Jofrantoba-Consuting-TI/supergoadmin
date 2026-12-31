@@ -1,0 +1,146 @@
+# Laboratorio aislado: no publica puertos y no toca otros contenedores del equipo.
+name: go-observador-lab
+x-pg: &pg
+  image: postgres:18
+  environment: { POSTGRES_PASSWORD: lab, POSTGRES_DB: banco, POSTGRES_HOST_AUTH_METHOD: trust }
+  cpus: 2
+  mem_limit: 700m
+  volumes: [ "./sql:/docker-entrypoint-initdb.d:ro" ]
+  healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "banco"], interval: 2s, retries: 30 }
+x-obs: &obs
+  image: flink:2.2.2-java21
+  entrypoint: ["java", "-Xmx320m", "-cp", "/lab/lab.jar:/opt/flink/lib/*", "com.jofrantoba.go.lab.observador.Observador"]
+  environment: &obsenv
+    KAFKA: kafka:9092
+    CACHE: cache:6379
+    PLANO_BD: pg-control:5432/plano
+  cpus: 1
+  mem_limit: 512m
+  volumes: [ "./target:/lab:ro", "./secretos/observador:/secretos/token:ro" ]
+  depends_on: { kafka: { condition: service_healthy } }
+services:
+  # Plano de control: PostgreSQL central (verdad) y cache compatible con Redis (Valkey por ADR-013).
+  pg-control:
+    image: postgres:18
+    environment: { POSTGRES_PASSWORD: lab, POSTGRES_DB: plano, POSTGRES_HOST_AUTH_METHOD: trust }
+    mem_limit: 300m
+    volumes: [ "./sql-plano:/docker-entrypoint-initdb.d:ro" ]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "plano"], interval: 2s, retries: 30 }
+  # Modo desarrollo: todo en memoria. Solo laboratorio.
+  openbao:
+    image: openbao/openbao:2.2.0
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment: { BAO_DEV_ROOT_TOKEN_ID: "${BAO_RAIZ:?usar lab.sh o comparar.sh}" }
+    cap_add: [IPC_LOCK]
+    mem_limit: 256m
+  cache:
+    image: ${CACHE_IMAGEN:-valkey/valkey:8.1-alpine}
+    command: ["sh", "-c", "exec $$(command -v valkey-server || command -v redis-server) --save '' --appendonly no --maxmemory 48mb --maxmemory-policy noeviction"]
+    mem_limit: 96m
+  control-1:
+    image: flink:2.2.2-java21
+    entrypoint: ["java", "-Xmx96m", "-cp", "/lab/lab.jar:/opt/flink/lib/*", "com.jofrantoba.go.lab.observador.PlanoControl"]
+    mem_limit: 256m
+    volumes: [ "./target:/lab:ro", "./secretos/control:/secretos/token:ro" ]
+    depends_on: { pg-control: { condition: service_healthy } }
+  control-2:
+    image: flink:2.2.2-java21
+    entrypoint: ["java", "-Xmx96m", "-cp", "/lab/lab.jar:/opt/flink/lib/*", "com.jofrantoba.go.lab.observador.PlanoControl"]
+    mem_limit: 256m
+    volumes: [ "./target:/lab:ro", "./secretos/control:/secretos/token:ro" ]
+    depends_on: { pg-control: { condition: service_healthy } }
+  pg-a:
+    <<: *pg
+    command: &pgcmd [postgres, -c, wal_level=logical, -c, wal_sender_timeout=10s, -c, max_wal_size=1GB, -c, hot_standby_feedback=on, -c, max_connections=120, -c, logging_collector=on, -c, log_destination=jsonlog, -c, log_filename=go, -c, log_rotation_size=0, -c, log_rotation_age=0]
+  # Archiva su log, como cualquier BD con respaldo a un punto en el tiempo.
+  pg-b:
+    <<: *pg
+    entrypoint: ["bash", "-c", "chown postgres /archivo && exec docker-entrypoint.sh \"$$@\"", "x"]
+    command: [postgres, -c, wal_level=logical, -c, wal_sender_timeout=10s, -c, max_wal_size=1GB, -c, max_connections=120, -c, archive_mode=on, -c, "archive_command=cp %p /archivo/.%f && mv /archivo/.%f /archivo/%f"]
+    volumes: [ "./sql:/docker-entrypoint-initdb.d:ro", "archivo:/archivo" ]
+  # Instancia de rescate: un respaldo de pg-b que reproduce el log archivado. No acepta escrituras ni toca a pg-b.
+  # La "puerta" retiene el log hasta que el recuperador pidio su slot: asi empieza antes del hueco.
+  pg-rescate:
+    image: postgres:18
+    profiles: [rescate]
+    user: postgres
+    mem_limit: 500m
+    entrypoint: ["bash", "-c", "cp -a /archivo/$${BASE:-base} /tmp/d && chmod 700 /tmp/d && touch /tmp/d/standby.signal && exec postgres -D /tmp/d -c wal_level=logical -c archive_mode=off -c max_connections=120 -c wal_sender_timeout=10s -c wal_retrieve_retry_interval=500ms -c listen_addresses='*' -c hba_file=/tmp/hba -c restore_command='sh /tmp/traer %f %p'"]
+    environment: { BASE: "${BASE:-base}" }
+    volumes: [ "archivo:/archivo:ro" ]
+  # Replica dedicada de pg-a para leer el log sin cargar el principal.
+  pg-a-replica:
+    image: postgres:18
+    profiles: [replica]
+    user: postgres
+    cpus: 2
+    mem_limit: 700m
+    entrypoint: ["bash", "-c", "rm -rf /tmp/d && pg_basebackup -h pg-a -U postgres -D /tmp/d -R -c fast -X stream -C -S replica_a && chmod 700 /tmp/d && exec postgres -D /tmp/d -c wal_level=logical -c hot_standby_feedback=on -c max_connections=120 -c wal_sender_timeout=10s -c logging_collector=off -c listen_addresses='*'"]
+  kafka:
+    image: apache/kafka:4.2.2
+    hostname: kafka
+    mem_limit: 1200m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kafka-logs
+      KAFKA_HEAP_OPTS: -Xmx640m
+    healthcheck: { test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1"], interval: 4s, timeout: 10s, retries: 30 }
+  jobmanager:
+    image: flink:2.2.2-java21
+    user: root   # solo para preparar el volumen; la imagen baja despues a "flink"
+    entrypoint: ["bash", "-c", "chown flink /ck && exec /docker-entrypoint.sh jobmanager"]
+    mem_limit: 1100m
+    environment: &flink
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 900m
+        taskmanager.memory.process.size: 1300m
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 2
+        heartbeat.timeout: 10000
+        heartbeat.interval: 2000
+        execution.checkpointing.interval: 3s
+        execution.checkpointing.dir: file:///ck
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 1000
+        restart-strategy.fixed-delay.delay: 2s
+    volumes: [ "ck:/ck", "./target:/lab:ro" ]
+  taskmanager:
+    image: flink:2.2.2-java21
+    user: root   # solo para preparar el volumen; la imagen baja despues a "flink"
+    entrypoint: ["bash", "-c", "chown flink /ck && exec /docker-entrypoint.sh taskmanager"]
+    cpus: 3
+    mem_limit: 1500m
+    environment: *flink
+    volumes: [ "ck:/ck" ]
+  obs-1: { <<: *obs }
+  obs-2: { <<: *obs }
+  obs-3: { <<: *obs }
+  # Leen filas por tramos. Se agregan mas para cargar mas rapido; ninguno interviene en la captura.
+  cargador-1: &carga
+    image: flink:2.2.2-java21
+    entrypoint: ["java", "-Xmx160m", "-cp", "/lab/lab.jar:/opt/flink/lib/*", "com.jofrantoba.go.lab.observador.Cargador"]
+    environment: *obsenv
+    cpus: 1
+    mem_limit: 320m
+    volumes: [ "./target:/lab:ro", "./secretos/cargador:/secretos/token:ro" ]
+  cargador-2: *carga
+  # Contenedor inactivo donde se lanzan carga y verificacion, dentro de la misma red.
+  banco:
+    image: flink:2.2.2-java21
+    entrypoint: ["sleep", "infinity"]
+    mem_limit: 1800m
+    cpus: 4
+    volumes: [ "./target:/lab:ro", "./secretos/observador:/secretos/token:ro" ]
+volumes: { ck: {}, archivo: {} }

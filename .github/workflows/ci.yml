@@ -1,0 +1,64 @@
+# SGA2 · Pipeline HAB-17 (golden path). Capa delgada sobre ci/pipeline.sh:
+# GitHub Actions solo orquesta; la lógica y los umbrales viven en el runner,
+# así el pipeline es portable (Azure DevOps / GitLab invocan las mismas etapas).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest   # Docker preinstalado → Testcontainers reales (PL-01)
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 21 (+ caché Maven)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # --- Etapas del golden path (bloqueantes, en orden) ---
+      - name: build (Java + .NET)
+        run: bash ci/pipeline.sh build
+
+      - name: test · unidad + integración Testcontainers (PL-01)
+        run: bash ci/pipeline.sh test            # incluye conformance GO-13 (PL-02) y gate JaCoCo
+
+      - name: coverage · gate ≥80% línea en núcleos (JaCoCo)
+        run: bash ci/pipeline.sh coverage
+
+      - name: sast · Semgrep
+        run: bash ci/pipeline.sh sast
+
+      - name: sca · Trivy + dotnet audit
+        run: bash ci/pipeline.sh sca
+
+      - name: secret-scan · Trivy
+        run: bash ci/pipeline.sh secrets
+
+      - name: sbom · CycloneDX
+        run: bash ci/pipeline.sh sbom
+
+      - name: publicar SBOM como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: ci/sbom.cdx.json
+
+  # Nota: SOD-01 (PR revisado por ≠ autor) y DCO se imponen por PROTECCIÓN DE RAMA
+  # y CODEOWNERS (política del repo), no por un paso de workflow. Ver cicd-hab17.md §5.

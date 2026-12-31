@@ -1,0 +1,199 @@
+# Laboratorio transporte-dual — demuestra "con y sin TLS, por componente" (GO-19 / policy dual-mode).
+# Cada canal (PostgreSQL · MySQL · SQL Server · Valkey · OpenBao) tiene DOS variantes mutuamente
+# excluyentes seleccionables por PERFIL: "<comp>-plano" y "<comp>-tls". Se eligen por separado, de
+# modo que cualquier combinacion (p.ej. BD en TLS + OpenBao en claro + Valkey en TLS) es un
+# conjunto de perfiles. Espeja la PoliticaTransporte del codigo (nacemos seguros; se apaga por opt-in).
+#
+# NO apto para produccion: OpenBao en modo -dev, certs de laboratorio autofirmados (./tls, gitignored),
+# datos sinteticos, credenciales por .env (gitignored). Puertos solo a loopback del host.
+#
+# Uso (ejemplos):
+#   ./gen-certs.sh                                   # genera ./tls/* (una vez)
+#   docker compose --profile pg-tls   --profile valkey-tls   --profile openbao-tls   up    # todo TLS
+#   docker compose --profile pg-plano --profile valkey-plano --profile openbao-plano up    # todo claro
+#   docker compose --profile pg-tls   --profile valkey-plano --profile openbao-tls   up    # mixto
+#   docker compose --profile mysql-tls up            # un solo componente
+# Cada par comparte alias de red (pg, mysql, mssql, valkey, openbao): solo uno corre a la vez.
+name: transporte-dual
+
+services:
+
+  # ------------------------- PostgreSQL -------------------------
+  pg-plano:
+    profiles: ["pg-plano"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_SUPER_PASS:?define PG_SUPER_PASS en .env}
+      POSTGRES_DB: appdb
+    volumes:
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: { labnet: { aliases: [pg] } }
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  pg-tls:
+    profiles: ["pg-tls"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_SUPER_PASS:?define PG_SUPER_PASS en .env}
+      POSTGRES_DB: appdb
+    volumes:
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./tls/server.crt:/certs-src/server.crt:ro
+      - ./tls/server.key:/certs-src/server.key:ro
+    networks: { labnet: { aliases: [pg] } }
+    ports: ["127.0.0.1:55433:5432"]
+    # El entrypoint oficial exige la llave privada con dueno postgres y chmod 600.
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        cp /certs-src/server.crt /var/lib/postgresql/server.crt
+        cp /certs-src/server.key /var/lib/postgresql/server.key
+        chown postgres:postgres /var/lib/postgresql/server.crt /var/lib/postgresql/server.key
+        chmod 600 /var/lib/postgresql/server.key
+        chmod 644 /var/lib/postgresql/server.crt
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on -c ssl_min_protocol_version=TLSv1.3 \
+          -c ssl_cert_file=/var/lib/postgresql/server.crt \
+          -c ssl_key_file=/var/lib/postgresql/server.key
+
+  # ------------------------- MySQL -------------------------
+  mysql-plano:
+    profiles: ["mysql-plano"]
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASS:?define MYSQL_ROOT_PASS en .env}
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: appdb
+    networks: { labnet: { aliases: [mysql] } }
+    ports: ["127.0.0.1:53306:3306"]
+
+  mysql-tls:
+    profiles: ["mysql-tls"]
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASS:?define MYSQL_ROOT_PASS en .env}
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: appdb
+    volumes:
+      - ./tls/server.crt:/certs-src/server.crt:ro
+      - ./tls/server.key:/certs-src/server.key:ro
+    networks: { labnet: { aliases: [mysql] } }
+    ports: ["127.0.0.1:53307:3306"]
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        mkdir -p /etc/mysql/certs
+        cp /certs-src/server.crt /etc/mysql/certs/server.crt
+        cp /certs-src/server.key /etc/mysql/certs/server.key
+        chown -R mysql:mysql /etc/mysql/certs
+        chmod 600 /etc/mysql/certs/server.key
+        chmod 644 /etc/mysql/certs/server.crt
+        exec docker-entrypoint.sh mysqld \
+          --default-authentication-plugin=mysql_native_password \
+          --require_secure_transport=ON --tls-version=TLSv1.3 \
+          --ssl-ca=/etc/mysql/certs/server.crt \
+          --ssl-cert=/etc/mysql/certs/server.crt \
+          --ssl-key=/etc/mysql/certs/server.key
+
+  # ------------------------- SQL Server -------------------------
+  mssql-plano:
+    profiles: ["mssql-plano"]
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASS:?define MSSQL_SA_PASS en .env}
+    networks: { labnet: { aliases: [mssql] } }
+    ports: ["127.0.0.1:51433:1433"]
+
+  mssql-tls:
+    profiles: ["mssql-tls"]
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    user: root
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASS:?define MSSQL_SA_PASS en .env}
+    volumes:
+      - ./tls/server.crt:/certs-src/server.crt:ro
+      - ./tls/server.key:/certs-src/server.key:ro
+    networks: { labnet: { aliases: [mssql] } }
+    ports: ["127.0.0.1:51434:1433"]
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        mkdir -p /var/opt/mssql/certs
+        cp /certs-src/server.crt /var/opt/mssql/certs/server.crt
+        cp /certs-src/server.key /var/opt/mssql/certs/server.key
+        chown -R mssql:mssql /var/opt/mssql/certs
+        chmod 600 /var/opt/mssql/certs/server.key
+        chmod 644 /var/opt/mssql/certs/server.crt
+        printf '[network]\ntlscert = /var/opt/mssql/certs/server.crt\ntlskey = /var/opt/mssql/certs/server.key\ntlsprotocols = 1.3\nforceencryption = 1\n' > /var/opt/mssql/mssql.conf
+        chown mssql:mssql /var/opt/mssql/mssql.conf
+        exec /usr/sbin/runuser -u mssql -- /opt/mssql/bin/sqlservr
+
+  # ------------------------- Valkey -------------------------
+  valkey-plano:
+    profiles: ["valkey-plano"]
+    image: valkey/valkey:8.1-alpine
+    command: ["valkey-server", "--port", "6379"]
+    networks: { labnet: { aliases: [valkey] } }
+    ports: ["127.0.0.1:56379:6379"]
+
+  valkey-tls:
+    profiles: ["valkey-tls"]
+    image: valkey/valkey:8.1-alpine
+    volumes:
+      - ./tls/server.crt:/certs/server.crt:ro
+      - ./tls/server.key:/certs/server.key:ro
+    command:
+      - valkey-server
+      - --port
+      - "0"
+      - --tls-port
+      - "6379"
+      - --tls-cert-file
+      - /certs/server.crt
+      - --tls-key-file
+      - /certs/server.key
+      - --tls-ca-cert-file
+      - /certs/server.crt
+      - --tls-auth-clients
+      - "no"
+      - --tls-protocols
+      - TLSv1.3
+    networks: { labnet: { aliases: [valkey] } }
+    ports: ["127.0.0.1:56380:6379"]
+
+  # ------------------------- OpenBao -------------------------
+  openbao-plano:
+    profiles: ["openbao-plano"]
+    image: openbao/openbao:2.2.0
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${BAO_DEV_ROOT_TOKEN:?define BAO_DEV_ROOT_TOKEN en .env}
+      BAO_ADDR: "http://127.0.0.1:8200"
+    cap_add: [IPC_LOCK]
+    networks: { labnet: { aliases: [openbao] } }
+    ports: ["127.0.0.1:58200:8200"]
+
+  openbao-tls:
+    profiles: ["openbao-tls"]
+    image: openbao/openbao:2.2.0
+    # -dev-tls: OpenBao autogenera su CA y sirve HTTPS; el cliente la obtiene de BAO_CACERT (log).
+    command: ["server", "-dev", "-dev-tls", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${BAO_DEV_ROOT_TOKEN:?define BAO_DEV_ROOT_TOKEN en .env}
+      BAO_ADDR: "https://127.0.0.1:8200"
+    cap_add: [IPC_LOCK]
+    networks: { labnet: { aliases: [openbao] } }
+    ports: ["127.0.0.1:58201:8200"]
+
+networks:
+  labnet:
+    driver: bridge

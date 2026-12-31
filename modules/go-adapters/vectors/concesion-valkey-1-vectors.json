@@ -1,0 +1,18 @@
+{
+  "nota": "Concesion sellada tal como queda en Valkey. Llaves de LABORATORIO. Cada lenguaje genera su valor cuando dice GENERAR y resuelve el del otro.",
+  "k_index_utf8": "indice-lab-32-bytes-xxxxxxxxxxxx",
+  "k_seal_utf8": "sello-lab-32-bytes-aes256-xxxxxx",
+  "prefijo": "go:concesion:",
+  "token": "tok-paridad-1",
+  "clave_esperada": "go:concesion:f6bfa47ed3bf8a7fac2b709aba085a417eff672bc84e7f2ab77f1b887f8d24ba",
+  "concesion": {
+    "id": "c-paridad-1",
+    "empresa": "empresa-ñ",
+    "rol": "lectura",
+    "usuario": "ana.muñoz@empresa-a",
+    "emitida_ms": 1798502400123,
+    "expira_ms": 4102444800456
+  },
+  "valor_java_hex": "be3b1055b63168bb35c4578a0014656d70726573612dc3b17c636f6e636573696f6e0889a8602a15496eba7181e66ccbdfdb0e1c19ea83e52fef644031d56c3ceb04990c4b42298cc5fbd3d1db063d419c513dc97ad76b84f08c9a7a4020944258e319e5fe75d4ddb7d19cc2a84203799a54e40b4ff64711ea6084ae4ab0e29915",
+  "valor_dotnet_hex": "d01933e9a6d16444497d442a0014656d70726573612dc3b17c636f6e636573696f6e67d35e69747cfb3e17e75776d8abdd50cf992e9ccfe91eb289a2bac71be9bcd0df137e6949d0c22f093cad99badac04c93b35ee2da8ac48a31405ab349db94977b5b314b53b71a00b5eddad457cbb93b9840526536848aab5e0d0311bc6bbb"
+}

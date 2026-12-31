@@ -1,0 +1,18 @@
+# modules/ — habilitadores de G1 (espejo interno del multirepo)
+
+Mientras trabajamos **todo internamente**, los futuros repos del arquetipo multirepo viven aquí como carpetas autocontenidas (se separan a su repo cuando toque).
+
+| Módulo | Habilitador | Qué es |
+| --- | :--: | --- |
+| [`go-contracts/`](go-contracts/README.md) | **HAB-01** | Interfaces de **puertos** + **DTOs** (Java/.NET, SemVer). La frontera que todos dependen (ADR-001) |
+| [`go-crypto/`](go-crypto/README.md) | **HAB-02** | Módulo cripto **independiente (cross-project)**: simétrico **GO-SYM-1** (paridad Java≡.NET, `AC-G1-03`) + **PQC** ML-DSA/ML-KEM en Java y .NET, interoperables ([ADR-017](../docs/gobierno/adr/ADR-017-cripto-agilidad-pqc.md)) |
+| [`go-adapters/`](go-adapters/README.md) | **HAB-03·04·07·08·10** | Adaptadores Control-Out reales: `RegistroConcesionValkey` + `ListaRevocacionValkey` (T1) + `ProveedorCredencialOpenBao` + `FuenteDatosMultiTenantHikari` (T2) + `RegistroConcesionCache` (T4) + **walking skeleton** PostgreSQL · MySQL · **SQL Server** (INC-03/04). **.NET** (`dotnet/`): `RegistroConcesionValkey` + `ListaRevocacionValkey` + `ProveedorCredencialOpenBao` + `FuenteDatosMultiTenantPool` (pool por (empresa,rol), `minIdle=0`, redimensionable en caliente, **auto-sanación** ante cortes de red), más cupo, caché local y transporte TLS ([paridad](../docs/gobierno/g1/paridad-sdk.md)), portados con paridad; en la primera entrega **31/31** — 20 unit + **11 E2E reales** (Valkey + OpenBao/PostgreSQL + pool) con Testcontainers |
+| [`go-control-plane/`](go-control-plane/README.md) | **S1–S4 · T1·T3 · M1·N1** | Plano de control (Process + Control-Out): **EmitirConcesión** + **ResolverDatasource** (GO-08) + **PropagarIdentidad** (RLS) + **PublicarAuditoría** (HMAC) + **RevocarAcceso** (T1) + **AutorizarOperacion** (T3) + **E2E** + **ArchUnit** (HAB-06). **.NET** (`dotnet/`): mismo plano portado con paridad (Process + adaptadores in-memory + 4 propagadores), **47/47** — 43 unit (incl. regla MPC-Limpio) + **4 E2E reales por motor** (PostgreSQL · MySQL · SQL Server · Oracle) con Testcontainers |
+| [`go-sdk/`](go-sdk/README.md) | **G1 · fachada embebible** | Fachada `ClienteGo` (+ `SesionGo`) que empaqueta el flujo rector en una API: `abrirSesion(empresa, rol, usuarioFinal)` → concesión + conexión **sin credenciales** con identidad propagada + auditoría/autorización/revocación. **Java y .NET**, **7/7** cada uno (5 unit + **2 E2E reales** contra PostgreSQL). Los adaptadores reales los inyecta el host (el SDK no impone infraestructura). **Resiliencia (Java≡.NET)**: `PoliticaReintento` (backoff+jitter, clasifica transitorios por `SQLSTATE`) + `ClienteGo.enTransaccion`/`EnTransaccion` (reintento idempotente, fail-closed) — Java 11 unit, .NET 20 unit. **Auto-sanación del pool**: explícita en .NET (`Descartar`), inherente a HikariCP en Java. **Estrés/carga** (`stress/`, 1 MiB/tx) y **certificación de alta transaccionalidad** (`cert/`, **6/6** núcleo + extra 8 MiB/128w/soak: CPU/memoria/disco/red/deadlock al límite) con Testcontainers → [`go-sdk/cert/README.md`](go-sdk/cert/README.md) |
+| [`go-observabilidad/`](go-observabilidad/README.md) | **ADR-019** | Telemetría OpenTelemetry (logs) de ambos SDK: Collector con TLS y redacción de secretos, y publicador .NET. El de Java está en `go-adapters` |
+
+> **Resultados de pruebas vigentes:** [paridad-sdk](../docs/gobierno/g1/paridad-sdk.md#evidencia). Las cifras de la tabla son de la primera entrega de cada módulo.
+
+> **Regla de paridad:** Java es la **referencia**; .NET debe **reproducir** los mismos bytes. El *gate* de paridad corre desde el día 1 (no al final).
+
+> Todos los módulos compilan y tienen pruebas en Java y .NET. Para revisar lo último: guía de revisión.

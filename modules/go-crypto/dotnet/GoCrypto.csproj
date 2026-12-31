@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Jofrantoba.Go.Crypto</RootNamespace>
+    <AssemblyName>Jofrantoba.Go.Crypto</AssemblyName>
+    <Version>0.1.0</Version>
+    <Description>Modulo criptografico independiente de GO: simetrico GO-SYM-1 + PQC (cripto-agilidad). Cross-project.</Description>
+    <!-- SLH-DSA sigue 'experimental' en .NET 10 (ML-DSA/ML-KEM estables). -->
+    <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>
+  </PropertyGroup>
+
+  <!-- Solo BCL: System.Security.Cryptography (AesGcm, HMACSHA256, MLDsa, MLKem). -->
+</Project>

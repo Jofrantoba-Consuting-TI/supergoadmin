@@ -1,0 +1,7 @@
+# Los scripts de shell DEBEN tener fin de línea LF, o el shebang se rompe en los
+# runners Linux de CI (p.ej. GitHub Actions ubuntu-latest).
+*.sh text eol=lf
+
+# La documentación se versiona con LF para evitar el aviso recurrente
+# "LF will be replaced by CRLF" al editar en Windows y diffs ruidosos.
+*.md text eol=lf

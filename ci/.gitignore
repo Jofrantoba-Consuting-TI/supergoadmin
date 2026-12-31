@@ -1,0 +1,3 @@
+# Artefacto generado por la etapa `sbom` (ci/pipeline.sh sbom). No se versiona:
+# se produce en cada corrida y se publica como artefacto del pipeline.
+sbom.cdx.json

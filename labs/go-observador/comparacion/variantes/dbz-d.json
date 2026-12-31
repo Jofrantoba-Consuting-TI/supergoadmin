@@ -1,0 +1,1 @@
+"max.batch.size":"4096","max.queue.size":"16384","poll.interval.ms":"5","transaction.boundary":"interval","transaction.boundary.interval.ms":"100","producer.override.compression.type":"none","producer.override.linger.ms":"5","producer.override.batch.size":"262144"

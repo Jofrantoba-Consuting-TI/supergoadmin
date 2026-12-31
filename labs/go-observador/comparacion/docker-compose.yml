@@ -1,0 +1,62 @@
+# Comparacion aislada GO Observador / Debezium 3.8. No publica puertos ni usa otros contenedores.
+name: go-cdc-comparacion
+services:
+  # Plano de control: PostgreSQL central (verdad) y cache compatible con Redis (Valkey por ADR-013).
+  pg-control:
+    image: postgres:18
+    environment: { POSTGRES_PASSWORD: lab, POSTGRES_DB: plano, POSTGRES_HOST_AUTH_METHOD: trust }
+    mem_limit: 300m
+    volumes: [ "../sql-plano:/docker-entrypoint-initdb.d:ro" ]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "plano"], interval: 2s, retries: 30 }
+  # Modo desarrollo: todo en memoria. Solo laboratorio.
+  openbao:
+    image: openbao/openbao:2.2.0
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment: { BAO_DEV_ROOT_TOKEN_ID: "${BAO_RAIZ:?usar lab.sh o comparar.sh}" }
+    cap_add: [IPC_LOCK]
+    mem_limit: 256m
+  cache:
+    image: ${CACHE_IMAGEN:-valkey/valkey:8.1-alpine}
+    command: ["sh", "-c", "exec $$(command -v valkey-server || command -v redis-server) --save '' --appendonly no --maxmemory 48mb --maxmemory-policy noeviction"]
+    mem_limit: 96m
+  control-1:
+    image: flink:2.2.2-java21
+    entrypoint: ["java", "-Xmx96m", "-cp", "/lab/lab.jar:/opt/flink/lib/*", "com.jofrantoba.go.lab.observador.PlanoControl"]
+    mem_limit: 256m
+    volumes: [ "../target:/lab:ro", "../secretos/control:/secretos/token:ro" ]
+    depends_on: { pg-control: { condition: service_healthy } }
+  pg:
+    image: postgres:18
+    environment: { POSTGRES_PASSWORD: lab, POSTGRES_DB: banco, POSTGRES_HOST_AUTH_METHOD: trust }
+    cpus: 4
+    mem_limit: 1g
+    volumes: [ "../sql:/docker-entrypoint-initdb.d:ro" ]
+    command: [postgres, -c, wal_level=logical, -c, max_wal_size=4GB, -c, checkpoint_timeout=30min, -c, max_connections=120, -c, max_replication_slots=20, -c, shared_buffers=256MB]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "banco"], interval: 2s, retries: 30 }
+  kafka:
+    image: apache/kafka:4.2.2
+    hostname: kafka
+    mem_limit: 2g
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kafka-logs
+      KAFKA_LOG_SEGMENT_DELETE_DELAY_MS: 1000
+      KAFKA_HEAP_OPTS: -Xmx1g
+    healthcheck: { test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1"], interval: 4s, timeout: 10s, retries: 30 }
+  banco:
+    image: flink:2.2.2-java21
+    entrypoint: ["sleep", "infinity"]
+    mem_limit: 1200m
+    cpus: 4
+    volumes: [ "../target:/lab:ro" ]

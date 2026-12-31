@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Jofrantoba.Go.Adapters</AssemblyName>
+    <RootNamespace>Jofrantoba.Go.Adapters</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Cliente Valkey/Redis (equivalente .NET de Jedis). -->
+    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
+    <!-- Cache local de concesiones (equivalente .NET de Caffeine). -->
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
+    <!-- Tokens del IdP: firma JWT y claves publicas (equivalente .NET de Nimbus). -->
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Permite al proyecto de pruebas ejercer el marco binario interno (MarcoConcesion). -->
+    <InternalsVisibleTo Include="GoAdapters.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../go-contracts/dotnet/GoContracts.csproj" />
+    <ProjectReference Include="../../go-crypto/dotnet/GoCrypto.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Jofrantoba.Go.Contracts</AssemblyName>
+    <RootNamespace>Jofrantoba.Go.Contracts</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Puertos y DTOs de GO (paridad con go-contracts Java). Sin dependencias de infraestructura.</Description>
+  </PropertyGroup>
+
+  <!-- Usa solo el BCL: System.Data.Common (DbConnection). -->
+</Project>

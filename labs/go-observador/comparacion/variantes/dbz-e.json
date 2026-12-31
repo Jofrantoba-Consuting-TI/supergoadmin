@@ -1,0 +1,1 @@
+"max.batch.size":"20480","max.queue.size":"81920","poll.interval.ms":"5","transaction.boundary":"interval","transaction.boundary.interval.ms":"100","producer.override.compression.type":"lz4","producer.override.linger.ms":"5","producer.override.batch.size":"262144","producer.override.buffer.memory":"67108864","driver.receiveBufferSize":"32768"

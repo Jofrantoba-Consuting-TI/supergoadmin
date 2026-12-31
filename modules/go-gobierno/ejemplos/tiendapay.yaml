@@ -1,0 +1,84 @@
+# Ejemplo ilustrativo. Se importa entero o no se importa nada; importar dos veces no cambia nada.
+# Las políticas entran como borrador y las concesiones como solicitud: otra persona debe aprobarlas.
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Organization
+spec: {organization: grupo-norte}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Environment
+spec: {environment: prod}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Environment
+spec: {environment: qa}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Tenant
+spec: {tenant: norte, organization: grupo-norte}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: DataSource
+spec:
+  tenant: norte
+  dataSource: operaciones
+  engine: POSTGRESQL
+  host: db-prod
+  port: 5432
+  database: operaciones
+  connectionLimit: 20
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ConnectionPool
+spec:
+  id: norte-operaciones-rw
+  tenant: norte
+  dataSource: operaciones
+  accessProfile: read-write
+  identityMode: SET_ROLE
+  secretRef: database/creds/norte-operaciones-rw # referencia en OpenBao, nunca el secreto
+  size: 5
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Application
+spec: {application: tiendapay, organization: grupo-norte}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Workload
+spec:
+  application: tiendapay
+  workload: pagos-api
+  identities:
+    - {environment: prod, spiffeId: "spiffe://prod.supergoadmin.io/tiendapay/pagos-api"}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: DatabaseService
+spec: {databaseService: operaciones}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ServiceBinding
+spec: {tenant: norte, environment: prod, databaseService: operaciones, dataSource: operaciones}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: AccessProfile
+spec: {accessProfile: read-write}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: RolePolicy
+spec:
+  databaseService: operaciones
+  accessProfile: read-write
+  operations: [PAGO_CONSULTAR, PAGO_REGISTRAR]
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ServiceGrant
+spec:
+  name: grant-001
+  application: tiendapay
+  workload: pagos-api
+  environment: prod
+  tenant: norte
+  databaseService: operaciones
+  accessProfile: read-write
+  justification: Registro y conciliación de operaciones
+  validFrom: 2026-01-01T00:00:00Z
+  expiresAt: 2027-07-01T00:00:00Z

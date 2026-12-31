@@ -1,0 +1,5 @@
+# Nunca versionar secretos ni material TLS de laboratorio
+.env
+tls/
+*.log
+evidencia/

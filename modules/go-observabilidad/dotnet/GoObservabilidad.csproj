@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Jofrantoba.Go.Observabilidad</AssemblyName>
+    <RootNamespace>Jofrantoba.Go.Observabilidad</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Adaptador de telemetria OpenTelemetry (ADR-019). Paridad con go-adapters/observabilidad de Java.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../go-contracts/dotnet/GoContracts.csproj" />
+    <!-- Solo la abstraccion ILogger; OTel se enchufa en la composicion raiz (como la API de OTel en Java). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

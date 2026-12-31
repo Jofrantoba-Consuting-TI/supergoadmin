@@ -1,0 +1,70 @@
+# Segundo componente de la misma aplicación: solo lee reportes. Completa la matriz de acceso de la especificación (6.1).
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Workload
+spec:
+  application: tiendapay
+  workload: reportes-api
+  identities:
+    - {environment: prod, spiffeId: "spiffe://prod.supergoadmin.io/tiendapay/reportes-api"}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: Workload
+spec:
+  application: tiendapay
+  workload: conciliacion
+  identities:
+    - {environment: prod, spiffeId: "spiffe://prod.supergoadmin.io/tiendapay/conciliacion"}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: DataSource
+spec: {tenant: norte, dataSource: reportes-prod, engine: POSTGRESQL, host: db-prod, port: 5432, database: reportes, connectionLimit: 10}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ConnectionPool
+spec: {id: norte-reportes-ro, tenant: norte, dataSource: reportes-prod, accessProfile: read-only, identityMode: SET_ROLE, secretRef: database/creds/norte-reportes-ro, size: 5}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: DatabaseService
+spec: {databaseService: reportes}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: AccessProfile
+spec: {accessProfile: read-only}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ServiceBinding
+spec: {tenant: norte, environment: prod, databaseService: reportes, dataSource: reportes-prod}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: RolePolicy
+spec: {databaseService: reportes, accessProfile: read-only, operations: [REPORTE_VER]}
+---
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ServiceGrant
+spec:
+  name: grant-002
+  application: tiendapay
+  workload: reportes-api
+  environment: prod
+  tenant: norte
+  databaseService: reportes
+  accessProfile: read-only
+  justification: Reportes de operaciones
+  validFrom: 2026-01-01T00:00:00Z
+  expiresAt: 2027-07-01T00:00:00Z
+---
+# Proceso por lotes: sin usuario final.
+apiVersion: governance.supergoadmin.io/v1alpha1
+kind: ServiceGrant
+spec:
+  name: grant-003
+  application: tiendapay
+  workload: conciliacion
+  environment: prod
+  tenant: norte
+  databaseService: operaciones
+  accessProfile: read-write
+  accessMode: machine
+  justification: Conciliación nocturna
+  validFrom: 2026-01-01T00:00:00Z
+  expiresAt: 2027-07-01T00:00:00Z

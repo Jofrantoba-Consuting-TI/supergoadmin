@@ -1,0 +1,2 @@
+# El script debe conservar saltos de linea LF para ejecutarse en bash
+*.sh text eol=lf
