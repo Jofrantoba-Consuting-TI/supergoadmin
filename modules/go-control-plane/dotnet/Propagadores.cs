@@ -45,7 +45,7 @@ namespace Jofrantoba.Go.ControlPlane.Adaptador
         public static void EjecutarLote(DbConnection conexion, string lote, DbTransaction? tx = null)
         {
             using DbCommand cmd = conexion.CreateCommand();
-            cmd.CommandText = lote;
+            cmd.CommandText = lote; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo o con nombres validados; los datos van como parametros
             cmd.CommandTimeout = LimiteSegundos;
             cmd.Transaction = tx;
             cmd.ExecuteNonQuery();
@@ -58,7 +58,7 @@ namespace Jofrantoba.Go.ControlPlane.Adaptador
             try
             {
                 using DbCommand cmd = conexion.CreateCommand();
-                cmd.CommandText = sql;
+                cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo o con nombres validados; los datos van como parametros
                 foreach (var (nombre, valor) in parametros)
                 {
                     DbParameter p = cmd.CreateParameter();

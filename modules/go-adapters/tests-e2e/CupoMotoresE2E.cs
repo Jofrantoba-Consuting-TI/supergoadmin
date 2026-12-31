@@ -64,7 +64,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             try
             {
                 using DbCommand contar = admin.CreateCommand();
-                contar.CommandText = conteo;
+                contar.CommandText = conteo; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                 for (int ola = 0; ola < 2; ola++)
                 {
                     foreach (string rol in new[] { "lectura", "escritura" })
@@ -85,7 +85,7 @@ namespace Jofrantoba.Go.Adapters.E2E
                                         var ahora = DateTimeOffset.UtcNow;
                                         using var cx = f.GetConnection(new Concesion("c", empresa, rol, "ana", ahora, ahora.AddMinutes(15)));
                                         using var q = cx.CreateCommand();
-                                        q.CommandText = operacion;
+                                        q.CommandText = operacion; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                                         q.ExecuteNonQuery();
                                         Interlocked.Increment(ref atendidas[n]);
                                     }
@@ -240,7 +240,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             foreach (string sql in alta)
             {
                 using DbCommand k = cx.CreateCommand();
-                k.CommandText = sql;
+                k.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                 k.ExecuteNonQuery();
             }
             return cx;

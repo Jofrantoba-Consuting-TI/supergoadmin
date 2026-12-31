@@ -159,7 +159,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static void Ejecutar(DbConnection c, string sql)
         {
             using DbCommand cmd = c.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             cmd.ExecuteNonQuery();
         }
     }

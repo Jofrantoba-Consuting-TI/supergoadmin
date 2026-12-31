@@ -16,6 +16,8 @@ jobs:
   verificar:
     runs-on: ubuntu-latest   # Docker preinstalado → Testcontainers reales (PL-01)
     timeout-minutes: 45
+    env:
+      SIN_ORACLE_19C: "1"      # su imagen no cabe en el runner; Oracle XE si se prueba
     steps:
       - uses: actions/checkout@v4
 

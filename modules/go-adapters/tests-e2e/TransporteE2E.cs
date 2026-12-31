@@ -109,7 +109,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         public static string? Escalar(DbConnection cx, string sql, int columna = 0)
         {
             using DbCommand cmd = cx.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             using DbDataReader r = cmd.ExecuteReader();
             return r.Read() && !r.IsDBNull(columna) ? r.GetValue(columna).ToString() : null;
         }

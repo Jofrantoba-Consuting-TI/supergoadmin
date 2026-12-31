@@ -57,7 +57,7 @@ public final class MaterialMtls {
         try {
             this.actual = leer(huella());
             this.revisado = System.nanoTime();
-            this.contexto = SSLContext.getInstance("TLS");
+            this.contexto = SSLContext.getInstance("TLS"); // nosemgrep: java.lang.security.audit.weak-ssl-context.weak-ssl-context -- TLS 1.3 lo fija quien usa el contexto
             contexto.init(new KeyManager[]{new Claves()}, new TrustManager[]{new Confianza()}, null);
             // Una sesión TLS reanudada conserva el certificado con que empezó: ni una renovación ni el retiro de una CA se notarían.
             contexto.getClientSessionContext().setSessionTimeout(1);

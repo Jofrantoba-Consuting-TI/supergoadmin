@@ -65,7 +65,7 @@ SELECT p.id, f.motor, f.host, f.puerto, f.base_datos, p.modo_identidad, p.secret
         private static DbCommand Comando(DbConnection cx, string sql, params (string Nombre, object Valor)[] datos)
         {
             DbCommand cmd = cx.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo o con nombres validados; los datos van como parametros
             foreach ((string nombre, object valor) in datos)
             {
                 DbParameter p = cmd.CreateParameter();

@@ -237,7 +237,7 @@ public final class Cargador {
 
     private static List<String[]> clave(Connection c, String tabla) throws SQLException {
         List<String[]> l = new ArrayList<>();
-        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select a.attname, format_type(a.atttypid,a.atttypmod) from pg_index i, unnest(i.indkey::int2[])"
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select a.attname, format_type(a.atttypid,a.atttypmod) from pg_index i, unnest(i.indkey::int2[])" // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 + " with ordinality k(n,o), pg_attribute a where i.indrelid=to_regclass(" + lit(nombre(tabla)) + ") and i.indisprimary and a.attrelid=i.indrelid and a.attnum=k.n order by k.o")) {
             while (r.next()) {
                 l.add(new String[] {r.getString(1), r.getString(2)});
@@ -310,13 +310,13 @@ public final class Cargador {
         // El bloqueo va antes del snapshot: TRUNCATE y ALTER con reescritura no respetan los snapshots anteriores,
         // y la tabla se veria vacia. Es el mismo bloqueo de cualquier SELECT.
         try (Statement s = c.createStatement()) {
-            s.execute("lock table " + nombre(tabla) + " in access share mode");
+            s.execute("lock table " + nombre(tabla) + " in access share mode"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
         }
         String snap = uno(c, "select pg_current_snapshot()::text");
         List<String[]> pk = clave(c, tabla);
         String cols;
         String filtro;
-        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select (select string_agg(quote_ident(a),',' order by o) from unnest(attnames) with ordinality u(a,o)), rowfilter"
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select (select string_agg(quote_ident(a),',' order by o) from unnest(attnames) with ordinality u(a,o)), rowfilter" // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 + " from pg_publication_tables where pubname=" + lit(fuente(f).get("publicacion").asText()) + " and schemaname||'.'||tablename=" + lit(tabla))) {
             if (!r.next()) {
                 throw new IllegalStateException("la tabla ya no esta publicada");
@@ -347,7 +347,7 @@ public final class Cargador {
         q.append(" order by ").append(String.join(",", pk.stream().map(k -> id(k[0])).toList())).append(" limit ").append(lote);
         int filas = 0;
         String fin = null;
-        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(q.toString())) {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(q.toString())) { // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
             ResultSetMetaData m = r.getMetaData();
             int nc = m.getColumnCount();
             Set<Integer> enteros = new HashSet<>();

@@ -33,9 +33,9 @@ M2WIN="$( (cd "${HOME}/.m2" 2>/dev/null && (pwd -W 2>/dev/null || pwd)) || true 
 docker_trivy() {
   if [ -n "${M2WIN:-}" ]; then
     MSYS_NO_PATHCONV=1 docker run --rm -v "${WINROOT}:/src" -v "${M2WIN}:/root/.m2:ro" \
-      aquasec/trivy:latest "$@" --offline-scan
+      aquasec/trivy:latest "$@" --timeout 20m --offline-scan
   else
-    MSYS_NO_PATHCONV=1 docker run --rm -v "${WINROOT}:/src" aquasec/trivy:latest "$@"
+    MSYS_NO_PATHCONV=1 docker run --rm -v "${WINROOT}:/src" aquasec/trivy:latest "$@" --timeout 20m
   fi
 }
 
@@ -53,9 +53,14 @@ stage_build() {
 stage_test() {
   log "test · unidad + integración Testcontainers (PL-01) — 4 motores + Valkey + OpenBao"
   for m in "${JAVA_MODULES[@]}"; do
-    (cd "modules/$m/java" && mvn -q -B test) || die "test $m"
+    local filtro=()
+    if [ "$m" = go-adapters ] && [ -n "${SIN_ORACLE_19C:-}" ]; then
+      filtro=('-Dtest=!FlujoDatosOracleTest')
+      log "AVISO: sin la prueba de Oracle 19c (imagen de 11,5 GB); hay que correrla en local"
+    fi
+    (cd "modules/$m/java" && mvn -q -B test "${filtro[@]}") || die "test $m"
   done
-  ok "test Java (go-control-plane 46 · go-adapters 24 · go-crypto 2 · go-contracts)"
+  ok "test Java"
   stage_conformance
 }
 

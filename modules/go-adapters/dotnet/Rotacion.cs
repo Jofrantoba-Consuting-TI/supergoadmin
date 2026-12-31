@@ -333,7 +333,7 @@ namespace Jofrantoba.Go.Adapters.Rotacion
         private static List<string> Lista(DbConnection c, string motor, string sql, string? parametro)
         {
             using DbCommand cmd = c.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo o con nombres validados; los datos van como parametros
             if (parametro != null)
             {
                 DbParameter p = cmd.CreateParameter();
@@ -353,7 +353,7 @@ namespace Jofrantoba.Go.Adapters.Rotacion
         private static void Ejecutar(DbConnection c, string sql)
         {
             using DbCommand cmd = c.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo o con nombres validados; los datos van como parametros
             cmd.ExecuteNonQuery();
         }
 

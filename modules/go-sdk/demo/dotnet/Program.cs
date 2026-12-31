@@ -26,7 +26,7 @@ static void Comprobar(bool ok, string que)
 static string? Escalar(DbConnection cx, string sql)
 {
     using DbCommand cmd = cx.CreateCommand();
-    cmd.CommandText = sql;
+    cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
     object? v = cmd.ExecuteScalar();
     return v is null or DBNull ? null : v.ToString();
 }

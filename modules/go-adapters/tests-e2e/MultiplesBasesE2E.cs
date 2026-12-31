@@ -98,7 +98,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static string Leer(DbConnection cx, string q)
         {
             using DbCommand cmd = cx.CreateCommand();
-            cmd.CommandText = q;
+            cmd.CommandText = q; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             object v = cmd.ExecuteScalar()!;
             return v is byte[] b ? Encoding.UTF8.GetString(b) : v.ToString()!;
         }

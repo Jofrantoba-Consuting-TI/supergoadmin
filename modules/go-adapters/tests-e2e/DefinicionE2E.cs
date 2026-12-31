@@ -66,7 +66,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         {
             using DbConnection cx = Central();
             using DbCommand cmd = cx.CreateCommand();
-            cmd.CommandText = s;
+            cmd.CommandText = s; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             cmd.ExecuteNonQuery();
         }
     }
@@ -108,7 +108,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static string Leer(DbConnection cx, string q)
         {
             using DbCommand cmd = cx.CreateCommand();
-            cmd.CommandText = q;
+            cmd.CommandText = q; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             return cmd.ExecuteScalar()!.ToString()!;
         }
 

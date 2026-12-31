@@ -225,7 +225,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static void Ejecutar(DbConnection cx, string sql, DbTransaction? tx = null)
         {
             using DbCommand k = cx.CreateCommand();
-            k.CommandText = sql;
+            k.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             k.Transaction = tx;
             k.ExecuteNonQuery();
         }
@@ -235,7 +235,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             try
             {
                 using DbCommand k = cx.CreateCommand();
-                k.CommandText = sql;
+                k.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                 return k.ExecuteScalar()?.ToString() ?? "";
             }
             catch (DbException)

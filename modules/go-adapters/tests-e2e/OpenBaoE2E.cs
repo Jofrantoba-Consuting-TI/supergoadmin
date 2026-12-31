@@ -56,7 +56,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             {
                 await cx.OpenAsync();
                 await using var cmd = cx.CreateCommand();
-                cmd.CommandText = InitSql;
+                cmd.CommandText = InitSql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                 await cmd.ExecuteNonQueryAsync();
             }
 

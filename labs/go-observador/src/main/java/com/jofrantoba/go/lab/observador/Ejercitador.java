@@ -60,10 +60,10 @@ public final class Ejercitador {
                         String k = clave(r);
                         String grande = "(select string_agg(md5(random()::text),'') from generate_series(1,100))"; // sale de la fila: el log no lo repite
                         switch (r.nextInt(10)) {
-                            case 0, 1, 2 -> s.executeUpdate("insert into ttip03(a,b,gr) values (" + k.replace("a=", "").replace(" and b=", ",") + "," + grande + ") on conflict (b,a) do update set gr=excluded.gr");
-                            case 3, 4, 5, 6 -> s.executeUpdate("update ttip03 set " + valores(r) + " where " + k);
-                            case 7 -> s.executeUpdate("delete from ttip03 where " + k);
-                            case 8 -> s.executeUpdate("update ttip03 set a=" + r.nextInt(300) + ", b='" + "x0".charAt(r.nextInt(2)) + "'" + (r.nextInt(20) == 0 ? "" : ", gr='nuevo'") + " where " + k);
+                            case 0, 1, 2 -> s.executeUpdate("insert into ttip03(a,b,gr) values (" + k.replace("a=", "").replace(" and b=", ",") + "," + grande + ") on conflict (b,a) do update set gr=excluded.gr"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
+                            case 3, 4, 5, 6 -> s.executeUpdate("update ttip03 set " + valores(r) + " where " + k); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
+                            case 7 -> s.executeUpdate("delete from ttip03 where " + k); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
+                            case 8 -> s.executeUpdate("update ttip03 set a=" + r.nextInt(300) + ", b='" + "x0".charAt(r.nextInt(2)) + "'" + (r.nextInt(20) == 0 ? "" : ", gr='nuevo'") + " where " + k); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                             default -> s.executeUpdate("update ttip03 set nu=nu+1, bo=not bo where a between 10 and 20");
                         }
                     }

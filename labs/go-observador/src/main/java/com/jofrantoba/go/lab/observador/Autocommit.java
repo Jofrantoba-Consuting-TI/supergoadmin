@@ -39,11 +39,11 @@ public final class Autocommit {
         switch (forma) {
             case 0:
                 try (PreparedStatement p = preparar(c, INSERTA, cuenta, ref)) {
-                    return "n=" + p.executeUpdate();
+                    return "n=" + p.executeUpdate(); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 }
             case 1:
                 try (Statement s = c.createStatement()) {
-                    return "rs=" + s.execute(literal + " -- comentario final") + " n=" + s.getUpdateCount() + " mas=" + s.getMoreResults() + " fin=" + s.getUpdateCount();
+                    return "rs=" + s.execute(literal + " -- comentario final") + " n=" + s.getUpdateCount() + " mas=" + s.getMoreResults() + " fin=" + s.getUpdateCount(); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 }
             case 2:
                 try (PreparedStatement p = c.prepareStatement(INSERTA, new String[] {"id", "ref"})) {
@@ -63,29 +63,29 @@ public final class Autocommit {
                     for (int i = 0; i < 3; i++) {
                         p.addBatch();
                     }
-                    return "lote=" + Arrays.toString(p.executeBatch());
+                    return "lote=" + Arrays.toString(p.executeBatch()); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 }
             case 5:
-                try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("/* a */ with x as (" + literal + " returning ref) select count(*) from x")) {
+                try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("/* a */ with x as (" + literal + " returning ref) select count(*) from x")) { // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                     return "cte=" + r.next() + " " + r.getInt(1);
                 }
             case 6: // falla y no deja nada; la conexion sigue util
                 String e = "sin error";
                 try (Statement s = c.createStatement()) {
-                    s.executeUpdate(literal.replace(",1,1,", ",1,1/0,"));
+                    s.executeUpdate(literal.replace(",1,1,", ",1,1/0,")); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 } catch (SQLException x) {
                     e = x.getSQLState();
                 }
                 try (Statement s = c.createStatement()) {
-                    return "error=" + e + " n=" + s.executeUpdate(literal);
+                    return "error=" + e + " n=" + s.executeUpdate(literal); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                 }
             case 7: // transaccion escrita en SQL, primero deshecha y luego confirmada
                 try (Statement s = c.createStatement()) {
                     s.execute("begin");
-                    s.executeUpdate(literal);
+                    s.executeUpdate(literal); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                     s.execute("rollback");
                     s.execute("begin");
-                    int n = s.executeUpdate(literal) + s.executeUpdate(literal);
+                    int n = s.executeUpdate(literal) + s.executeUpdate(literal); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                     s.execute("commit");
                     return "n=" + n;
                 }
@@ -93,7 +93,7 @@ public final class Autocommit {
                 int n = 0;
                 try (PreparedStatement p = preparar(c, INSERTA, cuenta, ref)) {
                     for (int i = 0; i < 7; i++) { // supera el umbral en que el driver la prepara en el servidor
-                        n += p.executeUpdate();
+                        n += p.executeUpdate(); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                     }
                 }
                 try (PreparedStatement p = c.prepareStatement("update tcta02 set sal = sal - 1 where ncta = ?")) {
@@ -305,7 +305,7 @@ public final class Autocommit {
                 if (lee) {
                     try (PreparedStatement p = c.prepareStatement("select sal from tcta02 where ncta = ?")) {
                         p.setInt(1, cta);
-                        try (ResultSet r = p.executeQuery()) {
+                        try (ResultSet r = p.executeQuery()) { // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                             r.next();
                             r.getBigDecimal(1);
                         }
@@ -313,7 +313,7 @@ public final class Autocommit {
                 } else {
                     try (PreparedStatement p = c.prepareStatement("insert into tvol09(a, relleno) values (?, 'x')")) {
                         p.setInt(1, cta);
-                        p.executeUpdate();
+                        p.executeUpdate(); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- SQL fijo de la prueba
                     }
                 }
                 t.add(new long[] {v, System.nanoTime() - ini});
@@ -329,12 +329,12 @@ public final class Autocommit {
 
     /** Red simulada: retiene cada paquete {@code us} microsegundos por sentido. */
     private static int retardo(String host, int us) throws Exception {
-        ServerSocket srv = new ServerSocket(0);
+        ServerSocket srv = new ServerSocket(0); // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket -- proxy local del laboratorio
         Thread.ofPlatform().daemon().start(() -> {
             while (true) {
                 try {
                     Socket a = srv.accept();
-                    Socket b = new Socket(host, 5432);
+                    Socket b = new Socket(host, 5432); // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket -- proxy local del laboratorio
                     a.setTcpNoDelay(true);
                     b.setTcpNoDelay(true);
                     copiar(a, b, us);

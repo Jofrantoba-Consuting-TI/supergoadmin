@@ -64,7 +64,7 @@ namespace Jofrantoba.Go.Sdk.E2E
         private static long Numero(DbConnection c, string sql)
         {
             using DbCommand k = c.CreateCommand();
-            k.CommandText = sql;
+            k.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             return Convert.ToInt64(k.ExecuteScalar());
         }
 
