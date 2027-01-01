@@ -63,6 +63,13 @@ namespace Jofrantoba.Go.Adapters.Cupo
         /// </summary>
         void Dudoso(string empresa, string participante, string permiso) => Liberar(empresa, participante, permiso);
 
+        /// <summary>
+        /// La autoridad <b>releva</b> (fencing) a un participante: por ejemplo, cuando concilio que sus sesiones ya no
+        /// estan. Desde ese momento no puede tomar, renovar ni abrir; sus permisos vencen y se concilian. Una instancia
+        /// <b>nueva</b> del mismo participante, con generacion posterior, no se ve afectada. Idempotente.
+        /// </summary>
+        void Fencer(string empresa, string participante) { }
+
         /// <summary>Conserva los lugares cuya sesion no consta como cerrada? Solo asi el limite es una garantia.</summary>
         bool Retiene => false;
 
@@ -279,8 +286,11 @@ end
 local mias = tiene[yo] or 0
 ";
 
-        // ARGV: 3 permiso, 4 vigencia, 5 cuanto dura la anotacion en espera, 6 con retencion. -1: en cuarentena.
+        // ARGV: 3 permiso, 4 vigencia, 5 cuanto dura la anotacion en espera, 6 con retencion, 7 generacion.
+        //  -1: en cuarentena. -2: este participante fue relevado (su generacion quedo atras): no abre.
         private const string LuaAdquirir = LuaContar + @"
+local relevo = redis.call('hget', KEYS[5], yo)
+if relevo and tonumber(ARGV[7]) < tonumber(relevo) then return -2 end
 if ARGV[6] == '1' then
   local desde = redis.call('get', KEYS[4])
   if not desde then
@@ -302,9 +312,12 @@ if concede or redis.call('pttl', K) < tonumber(ARGV[5]) then caducar(tonumber(AR
 return concede and 1 or 0
 ";
 
-        // ARGV: 3 vigencia, 4 ambito, 5.. permiso y sesion (vacia si no se anota).
+        // ARGV: 3 vigencia, 4 ambito, 5 generacion, 6.. permiso y sesion (vacia si no se anota).
+        //  -1: este participante fue relevado, no reanota nada.
         private const string LuaRenovar = LuaContar + @"
-for i = 5, #ARGV, 2 do
+local relevo = redis.call('hget', KEYS[5], yo)
+if relevo and tonumber(ARGV[5]) < tonumber(relevo) then return -1 end
+for i = 6, #ARGV, 2 do
   local p, s = 'p:' .. yo .. '|' .. ARGV[i], ARGV[i + 1]
   if string.sub(s, 1, 1) ~= 'a' or redis.call('zscore', K, p) or redis.call('zscore', K, 'r:' .. ARGV[i]) then
     n = n + anotar(p, ARGV[3]) - redis.call('zrem', K, 'r:' .. ARGV[i])
@@ -314,7 +327,7 @@ for i = 5, #ARGV, 2 do
     end
   end
 end
-if #ARGV > 4 then caducar(tonumber(ARGV[3]) * 2) end
+if #ARGV > 5 then caducar(tonumber(ARGV[3]) * 2) end
 return (#esperan > 0 or n - cerrando > limite) and 1 or 0
 ";
 
@@ -345,8 +358,10 @@ return 1
         // ARGV: 3 permiso.
         private const string LuaDescartar = LuaContar + @"return redis.call('zrem', K, 'p:' .. yo .. '|' .. ARGV[3])";
 
-        // ARGV: 3 permiso, 4 sesion, 5 ambito. Si el permiso ya vencio, no hay que abrir.
+        // ARGV: 3 permiso, 4 sesion, 5 ambito, 6 generacion. Si el permiso vencio o el participante fue relevado, no abre.
         private const string LuaAbriendo = LuaContar + @"
+local relevo = redis.call('hget', KEYS[5], yo)
+if relevo and tonumber(ARGV[6]) < tonumber(relevo) then return 0 end
 if not redis.call('zscore', K, 'p:' .. yo .. '|' .. ARGV[3]) then return 0 end
 redis.call('hset', H, ARGV[3], ARGV[4])
 redis.call('sadd', KEYS[3], ARGV[5])
@@ -402,6 +417,9 @@ return libres
 
         private const string LuaContadas = LuaContar + @"return n";
 
+        // ARGV: 3 nueva generacion, mayor que cualquiera vigente. Releva al participante ARGV[1]: sus anotaciones vencen.
+        private const string LuaFencer = @"redis.call('hset', KEYS[5], ARGV[1], ARGV[3]); return 1";
+
         private readonly IDatabase _db;
         private readonly Func<string, long> _limites;
         private readonly string _prefijo;
@@ -409,6 +427,8 @@ return libres
         private readonly bool _retiene;
         private readonly bool _limiteFijo;
         private readonly ConcurrentDictionary<(string, string), SesionBd> _sesiones = new(); // las de esta replica
+        private readonly object _genLock = new();
+        private long _generacion; // de esta instancia; una posterior (mayor) releva a una anterior
 
         /// <param name="vigencia">Lo que tarda en liberarse el cupo de una replica caida; 15 s si no se indica.</param>
         public ControlCuposValkey(IDatabase db, long limite, string prefijo, TimeSpan? vigencia = null)
@@ -453,8 +473,28 @@ return libres
         private RedisResult Ejecutar(string lua, string empresa, string participante, long limite, params RedisValue[] resto)
         {
             string clave = _prefijo + empresa + ":cupo";
-            return _db.ScriptEvaluate(lua, new RedisKey[] { clave, clave + ":sesiones", ClaveAmbitos, ClaveEpoca },
+            return _db.ScriptEvaluate(lua, new RedisKey[] { clave, clave + ":sesiones", ClaveAmbitos, ClaveEpoca, clave + ":gen" },
                 new RedisValue[] { participante, limite }.Concat(resto).ToArray());
+        }
+
+        /// <summary>
+        /// La generacion de esta instancia, una sola vez, monotona en todo el cluster (Valkey INCR). Una instancia
+        /// construida despues tiene una generacion mayor, asi que releva a las anteriores del mismo participante.
+        /// </summary>
+        private long Generacion()
+        {
+            if (Interlocked.Read(ref _generacion) != 0)
+            {
+                return _generacion;
+            }
+            lock (_genLock)
+            {
+                if (_generacion == 0)
+                {
+                    _generacion = (long)_db.StringIncrement(_prefijo + "cupos:gen-seq");
+                }
+                return _generacion;
+            }
         }
 
         private string ClaveAmbitos => _prefijo + "cupos";
@@ -494,8 +534,13 @@ return libres
         public bool Adquirir(string empresa, string participante, string permiso)
         {
             long r = Evaluar(LuaAdquirir, empresa, participante, permiso, _vigenciaMs,
-                (long)LimiteCupo.AnotadoEnEspera.TotalMilliseconds, _retiene ? 1 : 0);
-            if (r < 0)
+                (long)LimiteCupo.AnotadoEnEspera.TotalMilliseconds, _retiene ? 1 : 0, Generacion());
+            if (r == -2)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    "este participante del cupo fue relevado: no se abre (lo hara una instancia nueva)");
+            }
+            else if (r < 0)
             {
                 System.Diagnostics.Trace.TraceWarning(
                     "Valkey no tenia registro de cupos: no se abre hasta que las replicas anoten lo suyo");
@@ -503,9 +548,18 @@ return libres
             return r == 1;
         }
 
-        public bool Renovar(string empresa, string participante, IReadOnlyCollection<string> permisos) =>
-            Evaluar(LuaRenovar, empresa, participante, new RedisValue[] { _vigenciaMs, empresa }.Concat(permisos.SelectMany(p =>
-                new RedisValue[] { p, _sesiones.TryGetValue((empresa, p), out SesionBd? s) ? s.Texto() : "" })).ToArray()) == 1;
+        public bool Renovar(string empresa, string participante, IReadOnlyCollection<string> permisos)
+        {
+            long r = Evaluar(LuaRenovar, empresa, participante,
+                new RedisValue[] { _vigenciaMs, empresa, Generacion() }.Concat(permisos.SelectMany(p =>
+                    new RedisValue[] { p, _sesiones.TryGetValue((empresa, p), out SesionBd? s) ? s.Texto() : "" })).ToArray());
+            if (r == -1)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    "este participante del cupo fue relevado: sus permisos venceran y se conciliaran");
+            }
+            return r == 1;
+        }
 
         public bool Ceder(string empresa, string participante, string permiso, bool ociosa, bool turnoCumplido) =>
             Evaluar(LuaCeder, empresa, participante, permiso, ociosa ? 1 : 0, turnoCumplido ? 1 : 0, _vigenciaMs) == 1;
@@ -525,9 +579,9 @@ return libres
             {
                 return;
             }
-            if ((long)Ejecutar(LuaAbriendo, empresa, participante, 1, permiso, sesion.Texto(), empresa) == 0)
+            if ((long)Ejecutar(LuaAbriendo, empresa, participante, 1, permiso, sesion.Texto(), empresa, Generacion()) == 0)
             {
-                throw new InvalidOperationException("el permiso de cupo vencio antes de abrir la conexion");
+                throw new InvalidOperationException("el permiso de cupo vencio o el participante fue relevado antes de abrir la conexion");
             }
             _sesiones[(empresa, permiso)] = sesion;
         }
@@ -570,6 +624,10 @@ return libres
 
         internal int LiberarInciertos(string ambito, IEnumerable<string> permisos) =>
             (int)Ejecutar(LuaLiberarInciertos, ambito, "", 1, permisos.Select(p => (RedisValue)p).Prepend(_vigenciaMs).ToArray());
+
+        public void Fencer(string empresa, string participante) =>
+            // una generacion nueva, mayor que la de cualquier instancia viva de este participante: las releva a todas.
+            Ejecutar(LuaFencer, empresa, participante, 1, (long)_db.StringIncrement(_prefijo + "cupos:gen-seq"));
 
         public long EnUso(string empresa) => Evaluar(LuaContadas, empresa, "");
     }

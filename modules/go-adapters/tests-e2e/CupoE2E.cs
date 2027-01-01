@@ -72,6 +72,26 @@ namespace Jofrantoba.Go.Adapters.E2E
             Assert.Equal("p:viva|v", (string?)_mux.GetDatabase().SortedSetRangeByRank("go:caida:cupo").Single()); // formato de Java
         }
 
+        // P0-01/02 fencing: un participante relevado por la autoridad no reaparece ocupando lugares (paridad con Java).
+        [Fact]
+        public void Un_participante_relevado_no_toma_ni_resucita_permisos_pero_una_instancia_nueva_si()
+        {
+            var viejo = Control(5);
+            Assert.True(viejo.Adquirir("relevo", "p1", "perm1"));
+
+            viejo.Fencer("relevo", "p1"); // la autoridad lo da por muerto
+
+            Assert.False(viejo.Adquirir("relevo", "p1", "perm2"), "un participante relevado no toma lugares");
+
+            // aunque pierda su anotacion, su renovar no la repone (la replica zombi no reaparece)
+            _mux.GetDatabase().KeyDelete("go:relevo:cupo");
+            viejo.Renovar("relevo", "p1", new[] { "perm1" });
+            Assert.Equal(0, viejo.EnUso("relevo"));
+
+            var nuevo = Control(5); // instancia nueva del mismo participante: generacion posterior
+            Assert.True(nuevo.Adquirir("relevo", "p1", "perm3"), "una instancia nueva, no relevada, si toma lugares");
+        }
+
         private sealed class Repo : IRepositorioDescriptor
         {
             private readonly PostgreSqlContainer _p;

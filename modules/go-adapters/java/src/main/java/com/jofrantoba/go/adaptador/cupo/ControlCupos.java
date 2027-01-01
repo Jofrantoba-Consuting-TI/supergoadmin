@@ -84,6 +84,15 @@ public interface ControlCupos {
         return List.of("el control de cupos no es compartido por las réplicas");
     }
 
+    /**
+     * La autoridad <b>releva</b> (fencing) a un participante: por ejemplo, cuando concilió que sus sesiones ya no están.
+     * Desde ese momento ese participante no puede tomar, renovar ni abrir; sus permisos vencen y se concilian. Una
+     * instancia <b>nueva</b> del mismo participante, con una generación posterior, no se ve afectada: así un participante
+     * viejo no reaparece ocupando lugares. Idempotente.
+     */
+    default void fencer(String empresa, String participante) {
+    }
+
     /** Conexiones contabilizadas para la empresa: abiertas, abriéndose o cerrándose. */
     long enUso(String empresa);
 

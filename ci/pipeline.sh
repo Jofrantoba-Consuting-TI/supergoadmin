@@ -19,8 +19,11 @@ cd "$ROOT"
 # Ruta estilo Windows para montar en Docker (evita el mangling de Git Bash).
 WINROOT="$(pwd -W 2>/dev/null || pwd)"
 
-JAVA_MODULES=(go-contracts go-crypto go-control-plane go-adapters) # orden = deps
+JAVA_MODULES=(go-contracts go-crypto go-control-plane go-adapters go-sdk go-gobierno) # orden = deps (sdk antes que gobierno)
 DOTNET_PROJS=(modules/go-contracts/dotnet modules/go-crypto/dotnet)
+# Proyectos de prueba .NET (unit/integracion); 'dotnet test' compila transitivamente sdk, control-plane,
+# adapters y observabilidad, de modo que el verde prueba tambien esos modulos .NET.
+DOTNET_TESTS=(modules/go-control-plane/tests modules/go-adapters/tests modules/go-sdk/tests modules/go-observabilidad/tests)
 
 c_ok=$'\033[1;32m'; c_no=$'\033[1;31m'; c_hd=$'\033[1;36m'; c_z=$'\033[0m'
 log()  { printf '\n%s[CI] %s%s\n' "$c_hd" "$*" "$c_z"; }
@@ -61,6 +64,11 @@ stage_test() {
     (cd "modules/$m/java" && mvn -q -B test "${filtro[@]}") || die "test $m"
   done
   ok "test Java"
+  log "test · .NET (dotnet test) — unidad/integracion de cada modulo"
+  for t in "${DOTNET_TESTS[@]}"; do
+    (cd "$t" && dotnet test -c Release --nologo -v q) || die "dotnet test $t"
+  done
+  ok "test .NET"
   stage_conformance
 }
 

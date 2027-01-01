@@ -10,6 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Las pruebas verifican la carrera de autorizacion (P0-03A) sobre el tipo interno Autorizaciones. -->
+    <InternalsVisibleTo Include="GoSdk.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- La fachada embebible compone contratos + plano de control; los adaptadores reales
          (Valkey/OpenBao/pool) los inyecta el host, no se imponen en el classpath del SDK. -->
     <ProjectReference Include="../../go-contracts/dotnet/GoContracts.csproj" />

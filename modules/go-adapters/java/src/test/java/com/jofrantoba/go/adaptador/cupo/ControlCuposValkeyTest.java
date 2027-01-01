@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -97,5 +98,32 @@ class ControlCuposValkeyTest {
         jedis.del("go:perdida:cupo");
         cupos.renovar("perdida", "a", List.of("1"));
         assertEquals(1, cupos.enUso("perdida"));
+    }
+
+    // P0-01/02 fencing: un participante relevado por la autoridad no reaparece ocupando lugares (LUA_RENOVAR no lo reanota).
+    @Test
+    void un_participante_relevado_no_toma_ni_renueva_pero_una_instancia_nueva_si() {
+        var viejo = new ControlCuposValkey(jedis, 5, "go:");
+        assertTrue(viejo.adquirir("relevo", "p1", "perm1"));
+
+        viejo.fencer("relevo", "p1"); // la autoridad lo da por muerto
+
+        assertFalse(viejo.adquirir("relevo", "p1", "perm2"), "un participante relevado no toma lugares");
+        assertFalse(viejo.renovar("relevo", "p1", List.of("perm1")), "un participante relevado no renueva (sus permisos vencen)");
+
+        var nuevo = new ControlCuposValkey(jedis, 5, "go:"); // instancia nueva del mismo participante: generación posterior
+        assertTrue(nuevo.adquirir("relevo", "p1", "perm3"), "una instancia nueva, no relevada, sí toma lugares");
+    }
+
+    @Test
+    void un_participante_relevado_no_abre_conexiones() {
+        var cupos = new ControlCuposValkey(jedis, 5, "go:").reteniendoInciertos();
+        cupos.declararLibroNuevo(); // evita la cuarentena de estreno en modo retención
+        assertTrue(cupos.adquirir("relevo2", "p1", "perm1"));
+        cupos.fencer("relevo2", "p1");
+        var sesion = SesionBd.de("u", new com.jofrantoba.go.contracts.dto.Descriptor(
+                "d", "relevo2", "lectura", "POSTGRESQL", "127.0.0.1", 5432, "bd", "SET_ROLE", "x"));
+        assertThrows(IllegalStateException.class, () -> cupos.abriendo("relevo2", "p1", "perm1", sesion),
+                "un participante relevado no debe abrir la conexión");
     }
 }

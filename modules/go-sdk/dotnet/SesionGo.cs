@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Diagnostics;
 using Jofrantoba.Go.Contracts.Dto;
 using Jofrantoba.Go.Contracts.Puerto;
 using Jofrantoba.Go.ControlPlane.Proceso;
@@ -20,6 +21,7 @@ namespace Jofrantoba.Go.Sdk
         private readonly Func<Autorizacion?>? _actual; // null: sin gobierno
         private bool _cerrada;
         private volatile bool _cortada;
+        private volatile bool _corteConfirmado;
 
         internal SesionGo(
             string token,
@@ -77,19 +79,38 @@ namespace Jofrantoba.Go.Sdk
         internal bool Autorizada => _actual is null || (_actual() is { } a && a.Concesion == _alAbrir!.Concesion
             && a.Fuente == _alAbrir.Fuente && _alAbrir.Operaciones.IsSubsetOf(a.Operaciones));
 
-        /// <summary>Le quita la conexion a la aplicacion aunque la este usando: su proxima operacion falla.</summary>
+        /// <summary>
+        /// Le quita la conexion a la aplicacion aunque la este usando: su proxima operacion falla. El corte niega nuevos
+        /// usos de inmediato, pero la sesion <b>no sale de la vigilancia</b> hasta que el cierre fisico de la conexion se
+        /// confirma: si el corte falla (red caida, etc.) se reintenta en el siguiente ciclo. Es idempotente: una vez
+        /// confirmado el corte, no vuelve a cortar ni a auditar.
+        /// </summary>
         internal void Cortar(string motivo)
         {
-            _cortada = true;
-            _alCerrar(this);
-            if (Conexion is IConexionCortable c)
+            _cortada = true; // niega nuevos usos ya mismo (CUT_PENDING), aunque el cierre fisico aun no se logre
+            if (_corteConfirmado)
             {
-                c.Cortar();
+                return; // ya se cerro fisicamente: no repetir corte ni auditoria
             }
-            else
+            try
             {
-                Conexion.Dispose();
+                if (Conexion is IConexionCortable c)
+                {
+                    c.Cortar();
+                }
+                else
+                {
+                    Conexion.Dispose();
+                }
             }
+            catch (Exception e)
+            {
+                // Sigue en el conjunto de abiertas: el proximo ciclo de vigilancia reintentara el corte.
+                Trace.TraceWarning("no se pudo cortar una sesion (se reintentara): " + motivo + " - " + e.Message);
+                return;
+            }
+            _corteConfirmado = true;
+            _alCerrar(this); // recien con el cierre fisico confirmado la sesion deja de vigilarse
             Auditar("SESION_CORTADA:" + motivo, Concesion.RolCalificado);
         }
 

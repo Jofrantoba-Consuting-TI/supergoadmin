@@ -165,12 +165,22 @@ CREATE TABLE go_runtime.issued_credential (
     credential     uuid PRIMARY KEY,
     spiffe_id      text NOT NULL REFERENCES go_registry.workload_identity,
     grant_name     go_registry.nombre NOT NULL REFERENCES go_governance.service_grant,
+    policy_version integer NOT NULL,   -- versión de política aprobada, fijada al reservar (inmutable): detecta reaprobación con otra versión
     tenant         text NOT NULL,
     data_source    text NOT NULL,
     access_profile text NOT NULL,
+    -- Máquina de estados durable (P0-06A). El lugar se ocupa mientras returned_at IS NULL, nunca se libera por reloj:
+    --   reserved  = cupo tomado, el proveedor aún no confirmó; lease vacío
+    --   active    = el proveedor confirmó; lease y db_username puestos
+    --   uncertain = el proveedor falló de forma ambigua (pudo crear el usuario); NO se libera, se reconcilia
+    --   returned  = devuelta/retirada/reconciliada; returned_at puesto
+    state          text NOT NULL DEFAULT 'reserved'
+                   CHECK (state IN ('reserved', 'active', 'uncertain', 'returned')),
     lease          text,        -- vacío mientras OpenBao la crea
     db_username    text,
     issued_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- 'active': min(credencial, concesión). 'reserved'/'uncertain': horizonte de reconciliación (>= TTL máx. del proveedor):
+    -- pasado ese instante el proveedor ya removió cualquier usuario que hubiera creado, y el lugar se puede liberar con certeza.
     expires_at     timestamptz NOT NULL,
     returned_at    timestamptz,
     FOREIGN KEY (tenant, data_source) REFERENCES go_fuente (empresa, fuente)

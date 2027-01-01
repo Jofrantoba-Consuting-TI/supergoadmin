@@ -66,8 +66,11 @@ public final class ControlCuposValkey implements ControlCupos {
             local mias = tiene[yo] or 0
             """;
 
-    // ARGV: 3 permiso, 4 vigencia, 5 cuánto dura la anotación en espera, 6 con retención. -1: en cuarentena.
+    // ARGV: 3 permiso, 4 vigencia, 5 cuánto dura la anotación en espera, 6 con retención, 7 generación.
+    //  -1: en cuarentena. -2: este participante fue relevado (su generación quedó atrás): no abre.
     private static final String LUA_ADQUIRIR = LUA_CONTAR + """
+            local relevo = redis.call('hget', KEYS[5], yo)
+            if relevo and tonumber(ARGV[7]) < tonumber(relevo) then return -2 end
             if ARGV[6] == '1' then
               local desde = redis.call('get', KEYS[4])
               if not desde then
@@ -89,9 +92,12 @@ public final class ControlCuposValkey implements ControlCupos {
             return concede and 1 or 0
             """;
 
-    // ARGV: 3 vigencia, 4 ámbito, 5.. permiso y sesión (vacía si no se anota). Una que aún se abre y perdió su lugar no lo recupera.
+    // ARGV: 3 vigencia, 4 ámbito, 5 generación, 6.. permiso y sesión (vacía si no se anota).
+    //  -1: este participante fue relevado, no reanota nada. Una que aún se abre y perdió su lugar no lo recupera.
     private static final String LUA_RENOVAR = LUA_CONTAR + """
-            for i = 5, #ARGV, 2 do
+            local relevo = redis.call('hget', KEYS[5], yo)
+            if relevo and tonumber(ARGV[5]) < tonumber(relevo) then return -1 end
+            for i = 6, #ARGV, 2 do
               local p, s = 'p:' .. yo .. '|' .. ARGV[i], ARGV[i + 1]
               if string.sub(s, 1, 1) ~= 'a' or redis.call('zscore', K, p) or redis.call('zscore', K, 'r:' .. ARGV[i]) then
                 n = n + anotar(p, ARGV[3]) - redis.call('zrem', K, 'r:' .. ARGV[i])
@@ -101,7 +107,7 @@ public final class ControlCuposValkey implements ControlCupos {
                 end
               end
             end
-            if #ARGV > 4 then caducar(tonumber(ARGV[3]) * 2) end
+            if #ARGV > 5 then caducar(tonumber(ARGV[3]) * 2) end
             return (#esperan > 0 or n - cerrando > limite) and 1 or 0
             """;
 
@@ -132,8 +138,10 @@ public final class ControlCuposValkey implements ControlCupos {
     // ARGV: 3 permiso.
     private static final String LUA_DESCARTAR = LUA_CONTAR + "return redis.call('zrem', K, 'p:' .. yo .. '|' .. ARGV[3])";
 
-    // ARGV: 3 permiso, 4 sesión, 5 ámbito. Si el permiso ya venció, no hay que abrir.
+    // ARGV: 3 permiso, 4 sesión, 5 ámbito, 6 generación. Si el permiso venció o el participante fue relevado, no abre.
     private static final String LUA_ABRIENDO = LUA_CONTAR + """
+            local relevo = redis.call('hget', KEYS[5], yo)
+            if relevo and tonumber(ARGV[6]) < tonumber(relevo) then return 0 end
             if not redis.call('zscore', K, 'p:' .. yo .. '|' .. ARGV[3]) then return 0 end
             redis.call('hset', H, ARGV[3], ARGV[4])
             redis.call('sadd', KEYS[3], ARGV[5])
@@ -189,6 +197,9 @@ public final class ControlCuposValkey implements ControlCupos {
 
     private static final String LUA_CONTADAS = LUA_CONTAR + "return n";
 
+    // ARGV: 3 nueva generación, mayor que cualquiera vigente. Releva al participante ARGV[1]: sus anotaciones vencen.
+    private static final String LUA_FENCER = "redis.call('hset', KEYS[5], ARGV[1], ARGV[3]); return 1";
+
     private static final System.Logger LOG = System.getLogger(ControlCuposValkey.class.getName());
 
     private final JedisPooled jedis;
@@ -198,6 +209,7 @@ public final class ControlCuposValkey implements ControlCupos {
     private final boolean retiene;
     private final boolean limiteFijo;
     private final Map<String, SesionBd> sesiones = new ConcurrentHashMap<>(); // las de esta réplica, por ámbito y permiso
+    private volatile Long generacion; // de esta instancia; una posterior (mayor) releva a una anterior
 
     /** Permisos con vigencia de 15 s sin renovarse. */
     public ControlCuposValkey(JedisPooled jedis, long limite, String prefijo) {
@@ -256,7 +268,24 @@ public final class ControlCuposValkey implements ControlCupos {
         List<String> args = new ArrayList<>(List.of(participante, String.valueOf(limite)));
         args.addAll(List.of(resto));
         String clave = prefijo + empresa + ":cupo";
-        return jedis.eval(lua, List.of(clave, clave + ":sesiones", claveAmbitos(), claveEpoca()), args);
+        return jedis.eval(lua, List.of(clave, clave + ":sesiones", claveAmbitos(), claveEpoca(), clave + ":gen"), args);
+    }
+
+    /**
+     * La generación de esta instancia, una sola vez, monótona en todo el clúster (Valkey {@code INCR}). Una instancia
+     * construida después tiene una generación mayor, así que releva a las anteriores del mismo participante.
+     */
+    private long generacion() {
+        Long g = generacion;
+        if (g == null) {
+            synchronized (this) {
+                if (generacion == null) {
+                    generacion = jedis.incr(prefijo + "cupos:gen-seq");
+                }
+                g = generacion;
+            }
+        }
+        return g;
     }
 
     private String claveAmbitos() {
@@ -309,8 +338,11 @@ public final class ControlCuposValkey implements ControlCupos {
 
     @Override
     public boolean adquirir(String empresa, String participante, String permiso) {
-        long r = evaluar(LUA_ADQUIRIR, empresa, participante, permiso, ms(vigencia), ms(ANOTADO_EN_ESPERA), retiene ? "1" : "0");
-        if (r < 0) {
+        long r = evaluar(LUA_ADQUIRIR, empresa, participante, permiso, ms(vigencia), ms(ANOTADO_EN_ESPERA), retiene ? "1" : "0",
+                String.valueOf(generacion()));
+        if (r == -2) {
+            LOG.log(System.Logger.Level.WARNING, "este participante del cupo fue relevado: no se abre (lo hará una instancia nueva)");
+        } else if (r < 0) {
             LOG.log(System.Logger.Level.WARNING, "Valkey no tenía registro de cupos: no se abre hasta que las réplicas anoten lo suyo");
         }
         return r == 1;
@@ -318,13 +350,17 @@ public final class ControlCuposValkey implements ControlCupos {
 
     @Override
     public boolean renovar(String empresa, String participante, Collection<String> permisos) {
-        List<String> args = new ArrayList<>(List.of(ms(vigencia), empresa));
+        List<String> args = new ArrayList<>(List.of(ms(vigencia), empresa, String.valueOf(generacion())));
         for (String p : permisos) {
             SesionBd s = sesiones.get(propia(empresa, p));
             args.add(p);
             args.add(s == null ? "" : s.texto());
         }
-        return evaluar(LUA_RENOVAR, empresa, participante, args.toArray(String[]::new)) == 1;
+        long r = evaluar(LUA_RENOVAR, empresa, participante, args.toArray(String[]::new));
+        if (r == -1) {
+            LOG.log(System.Logger.Level.WARNING, "este participante del cupo fue relevado: sus permisos vencerán y se conciliarán");
+        }
+        return r == 1;
     }
 
     @Override
@@ -349,8 +385,9 @@ public final class ControlCuposValkey implements ControlCupos {
         if (!retiene) {
             return;
         }
-        if ((Long) ejecutar(LUA_ABRIENDO, empresa, participante, 1, permiso, sesion.texto(), empresa) == 0) {
-            throw new IllegalStateException("el permiso de cupo venció antes de abrir la conexión");
+        if ((Long) ejecutar(LUA_ABRIENDO, empresa, participante, 1, permiso, sesion.texto(), empresa,
+                String.valueOf(generacion())) == 0) {
+            throw new IllegalStateException("el permiso de cupo venció o el participante fue relevado antes de abrir la conexión");
         }
         sesiones.put(propia(empresa, permiso), sesion);
     }
@@ -402,6 +439,12 @@ public final class ControlCuposValkey implements ControlCupos {
         List<String> args = new ArrayList<>(List.of(ms(vigencia)));
         args.addAll(permisos);
         return ((Long) ejecutar(LUA_LIBERAR_INCIERTOS, ambito, "", 1, args.toArray(String[]::new))).intValue();
+    }
+
+    @Override
+    public void fencer(String empresa, String participante) {
+        // una generación nueva, mayor que la de cualquier instancia viva de este participante: las releva a todas.
+        ejecutar(LUA_FENCER, empresa, participante, 1, String.valueOf(jedis.incr(prefijo + "cupos:gen-seq")));
     }
 
     @Override

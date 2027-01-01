@@ -31,6 +31,7 @@ public final class SesionGo implements AutoCloseable {
     private final Supplier<Autorizacion> actual;  // nullable: sin gobierno
     private boolean cerrada;
     private volatile boolean cortada;
+    private volatile boolean corteConfirmado;
 
     SesionGo(String token, Concesion concesion, Connection conexion,
              AutorizarOperacion autorizador, ProcesoAuditoria auditoria, Consumer<SesionGo> alCerrar,
@@ -92,15 +93,26 @@ public final class SesionGo implements AutoCloseable {
                 && a.operaciones().containsAll(alAbrir.operaciones());
     }
 
-    /** Le quita la conexión a la aplicación aunque la esté usando: su próxima operación falla. */
+    /**
+     * Le quita la conexión a la aplicación aunque la esté usando: su próxima operación falla. El corte niega nuevos
+     * usos de inmediato, pero la sesión <b>no sale de la vigilancia</b> hasta que el cierre físico de la conexión se
+     * confirma: si {@code abort} falla (red caída, etc.) se reintenta en el siguiente pulso. Es idempotente: una vez
+     * confirmado el corte, no vuelve a abortar ni a auditar.
+     */
     void cortar(String motivo) {
-        cortada = true;
-        alCerrar.accept(this);
+        cortada = true; // niega nuevos usos ya mismo (CUT_PENDING), aunque el cierre físico aún no se logre
+        if (corteConfirmado) {
+            return; // ya se cerró físicamente: no repetir abort ni auditoría
+        }
         try {
             conexion.abort(Runnable::run);
         } catch (SQLException e) {
-            LOG.log(System.Logger.Level.WARNING, "no se pudo cortar una sesión: " + motivo, e);
+            // Sigue en el set 'abiertas': el próximo ciclo de vigilancia reintentará el corte.
+            LOG.log(System.Logger.Level.WARNING, "no se pudo cortar una sesión (se reintentará): " + motivo, e);
+            return;
         }
+        corteConfirmado = true;
+        alCerrar.accept(this); // recién con el cierre físico confirmado la sesión deja de vigilarse
         auditar("SESION_CORTADA:" + motivo, concesion.rolCalificado());
     }
 

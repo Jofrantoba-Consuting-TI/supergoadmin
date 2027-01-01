@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Lo que el plano de control autorizó a esta aplicación, mientras siga vigente. Se renueva en segundo plano: abrir una
@@ -22,12 +23,19 @@ final class Autorizaciones {
     /** Lo que nadie usa deja de renovarse. */
     private static final long OLVIDO = Duration.ofMinutes(10).toNanos();
 
-    private record Estado(Autorizacion autorizacion, long vence) {
+    /**
+     * Lo que el plano de control decidió para un ámbito. {@code autorizacion == null} es una <b>lápida de
+     * denegación</b>: deniega y, a la vez, impide que una respuesta {@code allow} más vieja (menor {@link #gen})
+     * reponga el acceso. {@code gen} ordena las respuestas por el momento en que se <i>pidieron</i>, no en que llegaron.
+     */
+    private record Estado(Autorizacion autorizacion, long vence, long gen) {
     }
 
     private final ClienteGobierno gobierno;
     private final Map<AmbitoAcceso, Estado> estados = new ConcurrentHashMap<>();
     private final Map<AmbitoAcceso, Long> usos = new ConcurrentHashMap<>();
+    /** Reloj monótono de consultas: cada llamada al plano de control toma su número antes de salir a la red. */
+    private final AtomicLong reloj = new AtomicLong();
 
     Autorizaciones(ClienteGobierno gobierno) {
         this.gobierno = gobierno;
@@ -37,8 +45,10 @@ final class Autorizaciones {
     Autorizacion exigir(AmbitoAcceso a) {
         Autorizacion v = vigente(a);
         if (v == null) {
-            consultar(List.of(a));
-            v = vigente(a);
+            // Devuelve lo que el plano de control respondió a ESTA consulta, no lo que quedó en el caché: otra
+            // consulta concurrente más nueva pudo dejar una lápida, pero quien preguntó antes de esa decisión
+            // recibe la respuesta que le correspondía; la vigilancia de sesiones hará cumplir el corte posterior.
+            v = consultar(List.of(a)).get(0).orElse(null);
         }
         if (v == null) {
             throw new AccesoDenegadoException("la aplicación no tiene una concesión vigente para "
@@ -47,11 +57,11 @@ final class Autorizaciones {
         return v;
     }
 
-    /** {@code null} = denegada, o vencida sin poder renovarla. */
+    /** {@code null} = denegada (o con lápida), o vencida sin poder renovarla. */
     Autorizacion vigente(AmbitoAcceso a) {
         usos.put(a, System.nanoTime());
         Estado e = estados.get(a);
-        return e != null && e.vence - System.nanoTime() > 0 ? e.autorizacion : null;
+        return e != null && e.autorizacion != null && e.vence - System.nanoTime() > 0 ? e.autorizacion : null;
     }
 
     void renovar() {
@@ -73,12 +83,19 @@ final class Autorizaciones {
         }
     }
 
-    private void consultar(List<AmbitoAcceso> l) {
+    private List<Optional<Autorizacion>> consultar(List<AmbitoAcceso> l) {
+        long gen = reloj.incrementAndGet(); // número de esta consulta, tomado antes de salir a la red
         long antes = System.nanoTime(); // la vigencia se cuenta desde que se pregunta, con el reloj de aquí
         List<Optional<Autorizacion>> r = gobierno.autorizar(l);
         for (int i = 0; i < l.size(); i++) {
             AmbitoAcceso a = l.get(i);
-            r.get(i).ifPresentOrElse(x -> estados.put(a, new Estado(x, antes + x.vigencia().toNanos())), () -> estados.remove(a));
+            Optional<Autorizacion> opt = r.get(i);
+            long vence = opt.map(x -> antes + x.vigencia().toNanos()).orElse(antes);
+            Estado propuesto = new Estado(opt.orElse(null), vence, gen);
+            // Solo prevalece la respuesta de la consulta más reciente: una que se pidió antes (gen menor) nunca
+            // pisa a otra más nueva, aunque llegue después. La denegación deja lápida en vez de borrar.
+            estados.merge(a, propuesto, (viejo, nuevo) -> nuevo.gen() > viejo.gen() ? nuevo : viejo);
         }
+        return r;
     }
 }
