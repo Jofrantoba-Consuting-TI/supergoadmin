@@ -39,17 +39,6 @@ public final class ProveedorCredencialRuntimePostgres implements ProveedorCreden
     static final Pattern NOMBRE = Pattern.compile("go_rt_[a-z0-9]{16}");
     private static final Pattern ROL_BASE = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,62}");
 
-    /** No se pudo provisionar o revocar una credencial runtime-owned. */
-    public static final class CredencialRuntimeException extends RuntimeException {
-        public CredencialRuntimeException(String mensaje, Throwable causa) {
-            super(mensaje, causa);
-        }
-
-        public CredencialRuntimeException(String mensaje) {
-            super(mensaje);
-        }
-    }
-
     private final DataSource admin;
     private final Duration ttl;
     private final int limiteConexiones;

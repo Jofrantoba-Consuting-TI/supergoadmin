@@ -133,6 +133,6 @@ class ProveedorCredencialRuntimePostgresE2ETest {
     @Test
     void no_borra_un_rol_ajeno() {
         var revocador = new RevocadorCredencialRuntimePostgres(admin);
-        assertThrows(ProveedorCredencialRuntimePostgres.CredencialRuntimeException.class, () -> revocador.revocar("postgres"));
+        assertThrows(CredencialRuntimeException.class, () -> revocador.revocar("postgres"));
     }
 }

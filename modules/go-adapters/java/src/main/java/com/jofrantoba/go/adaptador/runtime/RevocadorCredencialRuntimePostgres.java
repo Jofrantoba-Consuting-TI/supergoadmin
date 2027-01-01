@@ -1,6 +1,5 @@
 package com.jofrantoba.go.adaptador.runtime;
 
-import com.jofrantoba.go.adaptador.runtime.ProveedorCredencialRuntimePostgres.CredencialRuntimeException;
 import com.jofrantoba.go.contracts.puerto.RevocadorCredencial;
 
 import javax.sql.DataSource;
