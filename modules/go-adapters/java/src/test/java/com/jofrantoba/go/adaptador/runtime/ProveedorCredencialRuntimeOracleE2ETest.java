@@ -38,6 +38,8 @@ class ProveedorCredencialRuntimeOracleE2ETest {
     private static GenericContainer<?> ora;
     private static String url; // jdbc:oracle:thin:@//host:port/FREEPDB1
     private static OracleDataSource admin;
+    /** Solo para leer sys.user$: desde Oracle 23, SYSTEM no tiene READ sobre ella (ORA-41900). El proveedor sigue usando SYSTEM. */
+    private static OracleDataSource sysdba;
 
     @BeforeAll
     static void arriba() throws Exception {
@@ -52,6 +54,13 @@ class ProveedorCredencialRuntimeOracleE2ETest {
         admin.setURL(url);
         admin.setUser("system");
         admin.setPassword(SYS_PWD);
+        sysdba = new OracleDataSource();
+        sysdba.setURL(url);
+        sysdba.setUser("sys");
+        sysdba.setPassword(SYS_PWD);
+        java.util.Properties comoSysdba = new java.util.Properties();
+        comoSysdba.setProperty("internal_logon", "sysdba");
+        sysdba.setConnectionProperties(comoSysdba);
         try (Connection c = admin.getConnection(); Statement s = c.createStatement()) {
             s.execute("CREATE ROLE rol_app_lectura");
             s.execute("CREATE TABLE t (x number)");
@@ -73,7 +82,7 @@ class ProveedorCredencialRuntimeOracleE2ETest {
     }
 
     private static String verificador(String usuario) throws SQLException {
-        try (Connection c = admin.getConnection();
+        try (Connection c = sysdba.getConnection();
              var ps = c.prepareStatement("SELECT spare4 FROM sys.user$ WHERE name = ?")) {
             ps.setString(1, usuario);
             try (ResultSet r = ps.executeQuery()) {

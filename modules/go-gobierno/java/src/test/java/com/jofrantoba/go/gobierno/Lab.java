@@ -59,8 +59,9 @@ final class Lab implements AutoCloseable {
         return new Bd(d);
     }
 
+    /** Las pruebas lo editan línea a línea; en un checkout de Windows llega con CRLF, así que se normaliza a LF. */
     static String ejemplo() throws Exception {
-        return Files.readString(Path.of("../ejemplos/tiendapay.yaml"));
+        return Files.readString(Path.of("../ejemplos/tiendapay.yaml")).replace("\r\n", "\n");
     }
 
     static String uno(Connection c, String sql) throws SQLException {

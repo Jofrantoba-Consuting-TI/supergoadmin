@@ -179,7 +179,8 @@ namespace Jofrantoba.Go.Adapters.E2E
             }
             await using var c = new OracleBuilder().WithImage("gvenzl/oracle-xe:21.3.0-slim-faststart").WithPassword(Clave).Build();
             await c.StartAsync();
-            string adminCs = new OracleConnectionStringBuilder(c.GetConnectionString()) { Pooling = false }.ConnectionString;
+            // El usuario por defecto de Testcontainers es la cuenta de aplicación (sin CREATE ROLE): el admin es SYSTEM, como en Java.
+            string adminCs = new OracleConnectionStringBuilder(c.GetConnectionString()) { UserID = "system", Password = Clave, Pooling = false }.ConnectionString;
             using (var a = new OracleConnection(adminCs))
             {
                 a.Open();
