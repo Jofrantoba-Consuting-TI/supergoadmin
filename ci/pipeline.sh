@@ -75,7 +75,11 @@ stage_test() {
 stage_conformance() {
   log "conformance · paridad SDK Java≡.NET (PL-02 / GO-13)"
   (cd modules/go-crypto/conformance && dotnet run -c Release) || die "conformidad GO-13 (.NET no reprodujo los vectores)"
-  ok "conformidad GO-13 (5 vectores + 6 rechazos simétricos + PQC)"
+  if [ "${GO_CONFORMIDAD_SIN_PQC:-}" = 1 ]; then
+    ok "conformidad GO-13 (5 vectores + 6 rechazos simétricos; PQC omitida si la plataforma no la soporta)"
+  else
+    ok "conformidad GO-13 (5 vectores + 6 rechazos simétricos + PQC)"
+  fi
 }
 
 stage_coverage() {

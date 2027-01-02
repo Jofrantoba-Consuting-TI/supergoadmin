@@ -55,6 +55,10 @@ jobs:
           exit "$status"
       - name: .NET - unitarias y conformidad
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          # .NET 10 no implementa ML-DSA/ML-KEM en macOS: ahi solo se certifica la parte simetrica.
+          # PQC se exige en Linux (ci.yml) y en Windows.
+          GO_CONFORMIDAD_SIN_PQC: ${{ runner.os == 'macOS' && '1' || '' }}
         run: |
           set -uo pipefail
           status=0
