@@ -360,7 +360,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static object? Escalar(DbConnection a, string q)
         {
             using DbCommand k = a.CreateCommand();
-            k.CommandText = q;
+            k.CommandText = q; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             return k.ExecuteScalar();
         }
 

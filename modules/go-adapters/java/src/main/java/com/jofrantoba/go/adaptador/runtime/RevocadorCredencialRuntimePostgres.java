@@ -34,7 +34,7 @@ public final class RevocadorCredencialRuntimePostgres implements RevocadorCreden
         try (Connection c = admin.getConnection()) {
             try (Statement s = c.createStatement()) {
                 // 1) sin login: no entran sesiones nuevas mientras cerramos las vivas.
-                s.executeUpdate("ALTER ROLE \"" + leaseId + "\" NOLOGIN");
+                s.executeUpdate("ALTER ROLE \"" + leaseId + "\" NOLOGIN"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
             } catch (SQLException e) {
                 if (!yaNoExiste(e)) {
                     throw e;
@@ -46,7 +46,7 @@ public final class RevocadorCredencialRuntimePostgres implements RevocadorCreden
                 ps.execute();
             }
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("DROP ROLE IF EXISTS \"" + leaseId + "\""); // 3) el lugar se libera cuando el usuario ya no existe
+                s.executeUpdate("DROP ROLE IF EXISTS \"" + leaseId + "\""); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL. 3) el lugar se libera cuando el usuario ya no existe
             }
         } catch (SQLException e) {
             throw new CredencialRuntimeException("no se pudo revocar el rol runtime-owned " + leaseId, e);

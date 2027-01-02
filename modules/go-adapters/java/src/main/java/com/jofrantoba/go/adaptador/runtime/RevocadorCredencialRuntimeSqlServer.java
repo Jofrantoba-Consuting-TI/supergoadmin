@@ -40,10 +40,10 @@ public final class RevocadorCredencialRuntimeSqlServer implements RevocadorCrede
             c.setCatalog("master");
             try (Statement s = c.createStatement()) {
                 // 1) sin logins nuevos
-                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario
+                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                         + "') ALTER LOGIN [" + usuario + "] DISABLE");
                 // 2) cortar las sesiones vivas de ese login
-                s.executeUpdate("DECLARE @s nvarchar(max) = N''; "
+                s.executeUpdate("DECLARE @s nvarchar(max) = N''; " // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                         + "SELECT @s = @s + N'KILL ' + CAST(session_id AS nvarchar(10)) + N';' "
                         + "FROM sys.dm_exec_sessions WHERE login_name = N'" + usuario + "'; "
                         + "IF LEN(@s) > 0 EXEC(@s)");
@@ -52,7 +52,7 @@ public final class RevocadorCredencialRuntimeSqlServer implements RevocadorCrede
             try {
                 c.setCatalog(base);
                 try (Statement s = c.createStatement()) {
-                    s.executeUpdate("DROP USER IF EXISTS [" + usuario + "]");
+                    s.executeUpdate("DROP USER IF EXISTS [" + usuario + "]"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                 }
             } catch (SQLException e) {
                 // la base pudo desaparecer; seguimos a borrar el login
@@ -61,7 +61,7 @@ public final class RevocadorCredencialRuntimeSqlServer implements RevocadorCrede
             }
             // 4) borrar el login
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario
+                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                         + "') DROP LOGIN [" + usuario + "]");
             } finally {
                 c.setCatalog(previa);

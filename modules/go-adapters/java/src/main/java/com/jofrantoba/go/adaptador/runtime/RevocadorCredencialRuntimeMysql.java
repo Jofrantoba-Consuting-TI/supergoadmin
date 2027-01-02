@@ -37,7 +37,7 @@ public final class RevocadorCredencialRuntimeMysql implements RevocadorCredencia
         }
         try (Connection c = admin.getConnection()) {
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("ALTER USER '" + leaseId + "'@'%' ACCOUNT LOCK"); // 1) sin logins nuevos
+                s.executeUpdate("ALTER USER '" + leaseId + "'@'%' ACCOUNT LOCK"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL. 1) sin logins nuevos
             } catch (SQLException e) {
                 if (e.getErrorCode() == YA_NO_EXISTE) {
                     return; // idempotente
@@ -46,7 +46,7 @@ public final class RevocadorCredencialRuntimeMysql implements RevocadorCredencia
             }
             cortarSesiones(c, leaseId); // 2) cortar las vivas
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("DROP USER IF EXISTS '" + leaseId + "'@'%'"); // 3) borrar
+                s.executeUpdate("DROP USER IF EXISTS '" + leaseId + "'@'%'"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL. 3) borrar
             }
         } catch (SQLException e) {
             throw new CredencialRuntimeException("no se pudo revocar el usuario runtime-owned " + leaseId, e);

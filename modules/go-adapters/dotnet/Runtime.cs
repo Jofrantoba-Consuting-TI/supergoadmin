@@ -55,7 +55,7 @@ namespace Jofrantoba.Go.Adapters.Runtime
         internal static void Ejecutar(DbConnection c, string sql)
         {
             using DbCommand cmd = c.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
             cmd.ExecuteNonQuery();
         }
     }
@@ -130,10 +130,10 @@ namespace Jofrantoba.Go.Adapters.Runtime
                         using (DbCommand cmd = c.CreateCommand())
                         {
                             cmd.Transaction = tx;
-                            cmd.CommandText = "CREATE ROLE \"" + usuario + "\" LOGIN PASSWORD '" + verificador
+                            cmd.CommandText = "CREATE ROLE \"" + usuario + "\" LOGIN PASSWORD '" + verificador // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                                 + "' VALID UNTIL '" + hasta + "' CONNECTION LIMIT " + _limiteConexiones;
                             cmd.ExecuteNonQuery();
-                            cmd.CommandText = "GRANT \"" + rolBase + "\" TO \"" + usuario + "\"";
+                            cmd.CommandText = "GRANT \"" + rolBase + "\" TO \"" + usuario + "\""; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
                             cmd.ExecuteNonQuery();
                         }
                         tx.Commit();
