@@ -16,14 +16,16 @@ topicos() { # crea "nombre:particiones" en una sola JVM
   local g=""; for t in "$@"; do g+="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic ${t%%:*} --partitions ${t##*:} --config message.timestamp.type=LogAppendTime >/dev/null & "; done
   docker exec $P-kafka-1 bash -c "$g wait"; }
 medir() { docker exec -e KAFKA=kafka:9092 -e ESPERA="${ESPERA:-60}" $P-banco-1 java -Xmx800m -cp "$CP" $PKG.Medidor "$@" 2>&1 | grep -E '^MEDIDA|Exception'; }
-cpu()   { docker exec "$1" cat /sys/fs/cgroup/cpu.stat 2>/dev/null | awk '/usage_usec/{print $2}'; }
+cpu()   { # microsegundos de CPU del contenedor: cgroup v2 (cpu.stat) o v1 (cpuacct.usage, en ns; Docker Desktop con WSL2)
+  docker exec "$1" sh -c 'if [ -r /sys/fs/cgroup/cpu.stat ]; then awk "/usage_usec/{print \$2}" /sys/fs/cgroup/cpu.stat;
+    else awk "{printf \"%d\", \$1/1000}" /sys/fs/cgroup/cpuacct/cpuacct.usage; fi' 2>/dev/null; }
 
 limpiar() { # restos de una corrida interrumpida: carga, medidor, lectores y slots de este laboratorio
   docker exec $P-pg-1 bash -c 'p=$(pidof pgbench) && kill $p; sleep 0.5; true'; docker restart -t 0 $P-banco-1 >/dev/null
   local l; l=$(docker ps -aq --filter "name=$P-lector-"); [ -n "$l" ] && docker rm -f $l >/dev/null; sleep 1
   sql "select pg_drop_replication_slot(slot_name) from pg_replication_slots where not active and slot_name not like 'base%'" >/dev/null; }
 
-subir() { docker compose up -d --wait pg kafka pg-control && docker compose up -d cache openbao banco
+subir() { boveda_testigos; docker compose up -d --wait pg kafka pg-control && docker compose up -d cache openbao banco
   sql "create role go_observador login replication; grant usage on schema legado to go_observador; grant select on all tables in schema public to go_observador" # solo para Debezium y versiones anteriores
   boveda_lista; boveda_bd $P-pg-1 pg banco; boveda_bd $P-pg-control-1 pg-control plano; boveda_rol cdc-pg pg rol_observador 1h REPLICATION
   boveda_rol plano-control pg-control rol_control 24h; boveda_rol plano-datos pg-control rol_datos 1h; docker compose up -d control-1
