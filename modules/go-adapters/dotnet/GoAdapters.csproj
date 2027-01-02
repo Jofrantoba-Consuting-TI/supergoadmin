@@ -21,6 +21,7 @@
   <ItemGroup>
     <!-- Permite al proyecto de pruebas ejercer el marco binario interno (MarcoConcesion). -->
     <InternalsVisibleTo Include="GoAdapters.Tests" />
+    <InternalsVisibleTo Include="GoAdapters.E2E" />
   </ItemGroup>
 
   <ItemGroup>

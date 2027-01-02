@@ -20,12 +20,22 @@ public record SesionBd(boolean abierta, String usuario, String empresa, String f
         return new SesionBd(true, usuario, empresa, fuente, rol, destino);
     }
 
-    String texto() {
-        return String.join(SEP, abierta ? "o" : "a", usuario, empresa, fuente, rol, destino);
+    /**
+     * Como se anota en Valkey: la sesión y, al final, el participante que la abrió (P0-02), para que el conciliador
+     * sepa a quién relevar. Quien lea solo los seis primeros campos la entiende igual.
+     */
+    String texto(String participante) {
+        return String.join(SEP, abierta ? "o" : "a", usuario, empresa, fuente, rol, destino, participante);
     }
 
     static SesionBd deTexto(String s) {
         String[] p = s.split(SEP, -1);
         return new SesionBd(p[0].equals("o"), p[1], p[2], p[3], p[4], p[5]);
+    }
+
+    /** El participante anotado con la sesión; vacío si la anotó una versión anterior, que no lo guardaba. */
+    static String participanteDe(String s) {
+        String[] p = s.split(SEP, -1);
+        return p.length > 6 ? p[6] : "";
     }
 }

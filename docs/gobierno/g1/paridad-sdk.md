@@ -120,6 +120,12 @@ conciliador.programar(Duration.ofSeconds(5)); // o conciliar(), para una sola pa
 1. Antes de abrir, la réplica anota en Valkey el usuario de BD y el servidor. Si no puede, no abre.
 2. Al vencer, el permiso pasa a **incierto**: cuenta y no caduca. Si la réplica reaparece, lo recupera.
 3. El conciliador cuenta las sesiones de ese usuario y libera solo las que sobran. Ante una duda (BD caída, base redefinida, falta de permisos), el lugar sigue ocupado.
+4. **Relevo (P0-02, agregado el 2027-01-01).** Cada sesión anotada lleva también el participante (el pool) que la abrió. Al liberar sus lugares, el conciliador **releva** (`fencer`) en el mismo paso atómico al participante que cumple las tres condiciones siguientes:
+   - Se le venció un permiso y no volvió a llamar a Valkey.
+   - No tiene permisos vigentes.
+   - No espera lugar.
+
+   Si ese zombi reaparece, no toma lugares, no renueva ni abre. Tampoco recupera sus permisos viejos, ni al renovar ni al declararlos dudosos. A un participante vivo no se le releva: el que renueva deja de constar como vencido, y el que quedó ocioso tras una conexión dudosa nunca venció. Una instancia nueva del mismo participante tiene una generación posterior y sigue operando. Las anotaciones de versiones anteriores, que no guardan el participante, se concilian igual y no relevan a nadie.
 
 - **Activarlo junto con el conciliador.** Sin él, los lugares de las réplicas caídas no vuelven y el cupo se agota. Por eso no viene activado, salvo en `construirParaProduccion()`, que lo exige. Hay que ponerlo en marcha desde el plano de control.
 - **Las aplicaciones no reciben permisos de administrador.** El conciliador necesita ver las sesiones ajenas: `PROCESS` en MySQL, `VIEW SERVER STATE` en SQL Server, `v$session` en Oracle.
@@ -187,6 +193,11 @@ Corrida del 2026-12-31, salvo donde se indica, en el equipo de desarrollo (JDK 2
 
 - `go-adapters` se corrió por partes por la memoria del equipo; ninguna prueba quedó fuera.
 - Réplica que deja de responder: `CupoPoolMotoresTest`, `CupoPoolPostgresTest` y sus pares .NET aíslan una réplica de Valkey con su conexión abierta en cada motor. En Java, además, `ConciliadorCuposTest` mata un proceso en plena consulta.
+- Relevo del zombi (P0-02): `ConciliadorCuposTest` en Java y `ConciliadorE2E` en .NET comprueban lo siguiente:
+  - El participante que dejó de renovar queda relevado al conciliar.
+  - Los participantes vivos del mismo ámbito no.
+  - Una instancia nueva sigue operando.
+  - Una anotación sin participante se concilia.
 - La prueba Java de carga cruzada entre bases era inestable: esperaba 500 ms por un lugar y fallaba en 8 de 16 rondas, igual antes y después de este cambio. Con los 5 s por defecto, 0 de 16.
 - TLS y en claro: PostgreSQL, MySQL y SQL Server; en .NET, además, las 8 combinaciones de BD, Valkey y OpenBao, y rechazo de CA ajena y de nombre incorrecto.
 - La prueba Java de cierre de sesiones en Oracle falló dos veces porque el contenedor tarda unos 58 s en arrancar y esperaba 60 s. Se amplió la espera y pasó.

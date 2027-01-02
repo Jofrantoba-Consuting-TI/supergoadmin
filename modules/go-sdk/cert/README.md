@@ -111,3 +111,44 @@ dotnet run -c Release -- deadlock     # un escenario: baseline|cpu|memoria|disco
 
 Requisitos: .NET SDK 10, Docker Desktop. Imágenes: `postgres:16-alpine`,
 `ghcr.io/shopify/toxiproxy:2.9.0` (Testcontainers las descarga).
+
+---
+
+## 6. Certificación multiproceso del cupo con relevo (P0-01/02)
+
+Criterio fijado de antemano:
+
+- **Montaje.** Cuatro pools, cada uno en su propio proceso del sistema operativo: dos Java (`java/`, `TrabajadorCupo`) y dos .NET (el mismo `GoSdkCert` con `trabajador-cupo`).
+  - Todos usan un mismo Valkey y un mismo PostgreSQL, y comparten el cupo de la empresa `cert`, de 8 conexiones.
+  - Cada pool llega a la BD y a Valkey por su propio proxy de Toxiproxy.
+  - El orquestador corre el conciliador, que es el que releva.
+- **Fallas**, en este orden:
+  1. `j1` pierde Valkey, pero sigue llegando a la BD.
+  2. `n1` queda aislado de la BD y de Valkey, y después vuelve la red.
+  3. `kill -9` de `j2`. Después arranca una instancia nueva de `j2`.
+  4. `kill -9` de `n2`.
+- **Medida.** Cada 25 ms se cuentan en `pg_stat_activity` las conexiones abiertas de verdad, filtradas por la marca de sesión (`application_name`) de los cuatro pools.
+- **Pasa si** se cumple todo lo siguiente:
+  - Ninguna muestra supera el cupo.
+  - `n1`, `j2` y `n2` quedan relevados.
+  - Tras el relevo, ningún zombi abre una sesión nueva, es decir, no vuelve a contar.
+  - La instancia nueva de `j2` atiende.
+  - Los demás pools siguen atendiendo.
+
+El resultado sale en una línea `RESULTADO PASS` o `RESULTADO FAIL`.
+
+```bash
+# go-adapters con el relevo, antes de armar el jar del pool Java
+mvn -f modules/go-adapters/java/pom.xml install -DskipTests
+mvn -f modules/go-sdk/cert/java/pom.xml package
+cd modules/go-sdk/cert/dotnet
+GO_CERT_MULTIPROCESO=1 dotnet run -c Release -- multiproceso
+```
+
+Sin `GO_CERT_MULTIPROCESO=1` no corre, y CI no lo lanza.
+
+- **Duración:** unos 2 a 3 minutos.
+- **Memoria:** alrededor de 1,5 GB. Cada JVM corre con `-Xmx256m` y cada pool .NET ocupa unos 100 MB; PostgreSQL, Valkey y Toxiproxy suman unos 300 MB.
+- **Bitácoras:** la salida de cada pool queda en `%TEMP%/go-cert-multiproceso-*`.
+
+La rotación de credenciales propias del runtime bajo carga (P0-04) se certifica en `go-adapters`: `RotacionRuntimeCargaTest` en Java y `RotacionRuntimeCargaE2E` en .NET, con `GO_CERT_ROTACION_CARGA=1`.

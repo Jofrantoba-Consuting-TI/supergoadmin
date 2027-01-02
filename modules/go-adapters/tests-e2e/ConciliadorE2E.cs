@@ -123,7 +123,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             ControlCuposValkey c = Control(1);
             using (Aislada(c, "e", "p", "u1"))
             {
-                Assert.Equal($"o\u001fu1\u001fe\u001fprincipal\u001flectura\u001fPOSTGRESQL://127.0.0.1:{_b.Puerto}/postgres",
+                Assert.Equal($"o\u001fu1\u001fe\u001fprincipal\u001flectura\u001fPOSTGRESQL://127.0.0.1:{_b.Puerto}/postgres\u001faislada",
                     (string?)_b.Valkey.HashGet("go:e:cupo:sesiones", "p")); // mismo formato que Java
                 Thread.Sleep(2300); // mas que la vigencia y que lo que antes duraba la clave
                 Assert.False(c.Adquirir("e", "otra", "q"));
@@ -198,6 +198,89 @@ namespace Jofrantoba.Go.Adapters.E2E
             ConciliadorCupos conciliador = Conciliador();
             Assert.Equal(new ConciliadorCupos.Resultado(0, 1), conciliador.Conciliar());
             Assert.Equal(new ConciliadorCupos.Resultado(1, 0), conciliador.Conciliar());
+        }
+
+        /// <summary>Anota una sesion ya abierta sin abrirla en PostgreSQL: para el conciliador, esta cerrada.</summary>
+        private void AnotadaAbierta(ControlCuposValkey c, string participante, string permiso, string usuario)
+        {
+            Assert.True(c.Adquirir("e", participante, permiso));
+            c.Abriendo("e", participante, permiso, SesionBd.De(usuario, Descriptor("e", "lectura", _b.Puerto)));
+            Assert.True(c.Abierta("e", participante, permiso));
+        }
+
+        // P0-02: al comprobar que ya no estan las sesiones de un participante que dejo de renovar, el conciliador lo
+        // releva en el mismo paso en que devuelve sus lugares. Si reaparece, no vuelve a ocuparlos. Paridad con Java.
+        [Fact]
+        public void P0_02_releva_al_participante_que_dejo_de_renovar_y_no_resucita_sus_permisos()
+        {
+            ControlCuposValkey zombi = Control(2);
+            Aislada(zombi, "e", "p", "u1").Dispose(); // su sesion ya no esta en PostgreSQL
+            Thread.Sleep(1200); // deja de renovar: su permiso vence y queda incierto
+            Esperar(() => Abiertas("u1") == 0);
+            Assert.Equal(new ConciliadorCupos.Resultado(1, 0), Conciliador().Conciliar());
+
+            zombi.Renovar("e", "aislada", new[] { "p" });
+            Assert.Equal(0, zombi.EnUso("e")); // su permiso viejo no resucita al renovar
+            zombi.Dudoso("e", "aislada", "p");
+            Assert.Equal(0, zombi.EnUso("e")); // ni al declararlo dudoso
+            Assert.False(zombi.Adquirir("e", "aislada", "p2")); // no toma lugares
+            Assert.Throws<InvalidOperationException>(() => zombi.Abriendo("e", "aislada", "p2",
+                SesionBd.De("u1", Descriptor("e", "lectura", _b.Puerto)))); // no abre
+            Assert.True(zombi.Adquirir("e", "otra", "q1")); // los demas participantes siguen tomando
+            Assert.True(zombi.Adquirir("e", "otra", "q2")); // el zombi no ocupa ninguno de los dos lugares
+        }
+
+        // P0-02: nunca se releva a un participante vivo, ni al que renueva ni al que quedo ocioso tras una conexion dudosa.
+        [Fact]
+        public void P0_02_no_releva_a_los_participantes_vivos_del_mismo_ambito()
+        {
+            ControlCuposValkey c = Control(3);
+            Assert.True(c.Adquirir("e", "viva", "v"));
+            AnotadaAbierta(c, "viva", "v2", "u1");
+            c.Dudoso("e", "viva", "v2"); // su cierre fallo: el lugar queda incierto
+            AnotadaAbierta(c, "ociosa", "o", "u2");
+            c.Dudoso("e", "ociosa", "o"); // su unica conexion; no le quedan permisos que renovar
+            for (int i = 0; i < 6; i++)
+            {
+                Thread.Sleep(250);
+                c.Renovar("e", "viva", new[] { "v" });
+            }
+            Assert.Equal(new ConciliadorCupos.Resultado(2, 0), Conciliador().Conciliar());
+            Assert.True(c.Adquirir("e", "viva", "v3")); // la que renueva no fue relevada
+            Assert.True(c.Adquirir("e", "ociosa", "o2")); // la ociosa tampoco: nunca dejo de renovar un permiso
+        }
+
+        // P0-02: una instancia nueva del participante relevado (generacion posterior) sigue operando.
+        [Fact]
+        public void P0_02_una_instancia_nueva_del_participante_relevado_sigue_operando()
+        {
+            ControlCuposValkey zombi = Control(2);
+            AnotadaAbierta(zombi, "aislada", "p", "u1");
+            Thread.Sleep(1200);
+            Assert.Equal(new ConciliadorCupos.Resultado(1, 0), Conciliador().Conciliar());
+            Assert.False(zombi.Adquirir("e", "aislada", "p2")); // la instancia vieja quedo relevada
+
+            ControlCuposValkey nueva = Control(2);
+            Assert.True(nueva.Adquirir("e", "aislada", "n"));
+            nueva.Abriendo("e", "aislada", "n", SesionBd.De("u1", Descriptor("e", "lectura", _b.Puerto)));
+            Assert.True(nueva.Abierta("e", "aislada", "n"));
+            nueva.Renovar("e", "aislada", new[] { "n" });
+            Assert.Equal(1, nueva.EnUso("e"));
+            Assert.Equal(new ConciliadorCupos.Resultado(0, 0), Conciliador().Conciliar());
+        }
+
+        // P0-02: una anotacion de una version anterior, sin participante, se concilia igual y no releva a nadie.
+        [Fact]
+        public void P0_02_una_anotacion_sin_participante_se_concilia_sin_relevar()
+        {
+            _b.Valkey.HashSet("go:e:cupo:sesiones", "viejo",
+                $"o\u001fu1\u001fe\u001fprincipal\u001flectura\u001fPOSTGRESQL://127.0.0.1:{_b.Puerto}/postgres");
+            _b.Valkey.SortedSetAdd("go:e:cupo", "r:viejo", double.PositiveInfinity);
+            _b.Valkey.SetAdd("go:cupos", "e");
+            ControlCuposValkey c = Control(1);
+            Assert.Equal("", c.Anotadas("e")[0].Participante);
+            Assert.Equal(new ConciliadorCupos.Resultado(1, 0), Conciliador().Conciliar());
+            Assert.Equal(0, c.EnUso("e"));
         }
 
         [Fact]
