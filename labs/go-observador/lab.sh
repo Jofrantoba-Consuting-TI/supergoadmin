@@ -34,6 +34,7 @@ enviar_job() {
   grep JobID evidencia/envio.log; }
 
 subir() {
+  boveda_testigos   # cdc() hace bajar; subir en el mismo proceso: sin esto los testigos se montan como directorios
   $DC up -d --wait pg-a pg-b kafka pg-control && $DC up -d cache openbao || exit 1
   boveda_lista; for b in pg-a:banco pg-b:banco pg-control:plano; do boveda_bd "$(c ${b%:*})" ${b%:*} ${b#*:}; done
   boveda_rol cdc-pg-a pg-a rol_observador 60s REPLICATION   # vigencia corta a proposito: se releva durante todas las pruebas
