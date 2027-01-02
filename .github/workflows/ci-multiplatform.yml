@@ -1,0 +1,76 @@
+# Complementa ci.yml (Ubuntu + Testcontainers). No requiere Docker ni self-hosted.
+name: CI multiplatform
+
+on:
+  push:
+    branches: [main, ci/multiplatform-certification]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Java + .NET | ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: '**/pom.xml'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Java y .NET (golden path)
+        id: build
+        run: bash ci/pipeline.sh build
+      - name: Java - suites portables sin Docker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          status=0
+          (cd modules/go-crypto/java && mvn -q -B test) || status=1
+          (cd modules/go-control-plane/java && mvn -q -B test) || status=1
+          (cd modules/go-adapters/java && mvn -q -B test '-Dtest=DecoradoresTelemetriaTest,CacheConcesionTest,BordeBdOracleTest,FormatoDefinicionTest,CupoTest,ProveedorCredencialOpenBaoRutaTest,VerificadorCachingSha2Test') || status=1
+          sdk_tests='AuditRegressionTest,FlujoFachadaTest,ResilienciaTest,SesionConTokenTest,SesionGobernadaTest,TelemetriaTest,CommitInciertoTest#commit_sin_respuesta_no_se_repite+commit_rechazado_por_la_bd_si_se_repite+commit_rechazado_por_una_restriccion_se_informa_tal_cual+si_falla_el_cierre_tras_confirmar_se_devuelve_el_resultado+si_falla_el_rollback_no_se_toca_autocommit_y_la_conexion_se_descarta+si_no_se_puede_auditar_la_apertura_la_conexion_se_devuelve,ProduccionTest#sin_protecciones_dice_todo_lo_que_falta+el_token_fijo_de_openbao_no_se_admite'
+          (cd modules/go-sdk/java && mvn -q -B test "-Dtest=$sdk_tests") || status=1
+          exit "$status"
+      - name: .NET - unitarias y conformidad
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          status=0
+          for module in go-control-plane go-adapters go-sdk go-observabilidad; do
+            (cd "modules/$module/tests" && dotnet test -c Release --nologo --logger 'trx;LogFileName=unit.trx') || status=1
+          done
+          bash ci/pipeline.sh conformance || status=1
+          exit "$status"
+      - name: Evidencias JUnit, TRX y cobertura disponible
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.os }}
+          path: |
+            modules/**/target/surefire-reports/*.xml
+            modules/**/target/site/jacoco/jacoco.csv
+            modules/**/TestResults/*.trx
+          if-no-files-found: warn
+          retention-days: 14
