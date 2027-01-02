@@ -144,7 +144,7 @@ class ConciliadorCuposTest {
         var c = control(jedis, 1, CORTA);
         try (Connection cx = aislada(c, "e", "p", "u1")) {
             assertEquals("o\u001fu1\u001fe\u001fprincipal\u001flectura\u001fPOSTGRESQL://127.0.0.1:" + pg.getMappedPort(5432)
-                    + "/postgres", jedis.hget("go:e:cupo:sesiones", "p"), "mismo formato que .NET");
+                    + "/postgres\u001faislada", jedis.hget("go:e:cupo:sesiones", "p"), "mismo formato que .NET");
             Thread.sleep(2300); // más que la vigencia y que lo que antes duraba la clave
             assertFalse(c.adquirir("e", "otra", "q"));
             assertEquals(new ConciliadorCupos.Resultado(0, 1), conciliador().conciliar());
@@ -213,6 +213,83 @@ class ConciliadorCuposTest {
         var conciliador = conciliador();
         assertEquals(new ConciliadorCupos.Resultado(0, 1), conciliador.conciliar());
         assertEquals(new ConciliadorCupos.Resultado(1, 0), conciliador.conciliar());
+    }
+
+    /** Anota una sesión ya abierta sin abrirla en PostgreSQL: para el conciliador, está cerrada. */
+    private static void anotadaAbierta(ControlCuposValkey c, String participante, String permiso, String usuario) {
+        assertTrue(c.adquirir("e", participante, permiso));
+        c.abriendo("e", participante, permiso, SesionBd.de(usuario, descriptor("e", "lectura", pg.getMappedPort(5432))));
+        assertTrue(c.abierta("e", participante, permiso));
+    }
+
+    // P0-02: al comprobar que ya no están las sesiones de un participante que dejó de renovar, el conciliador lo releva
+    // en el mismo paso en que devuelve sus lugares. Si reaparece, no vuelve a ocuparlos.
+    @Test
+    void P0_02_releva_al_participante_que_dejo_de_renovar_y_no_resucita_sus_permisos() throws Exception {
+        var zombi = control(jedis, 2, CORTA);
+        aislada(zombi, "e", "p", "u1").close(); // su sesión ya no está en PostgreSQL
+        Thread.sleep(1200); // deja de renovar: su permiso vence y queda incierto
+        esperar(() -> abiertas("u1") == 0);
+        assertEquals(new ConciliadorCupos.Resultado(1, 0), conciliador().conciliar());
+
+        zombi.renovar("e", "aislada", List.of("p"));
+        assertEquals(0, zombi.enUso("e"), "su permiso viejo no resucita al renovar");
+        zombi.dudoso("e", "aislada", "p");
+        assertEquals(0, zombi.enUso("e"), "ni al declararlo dudoso");
+        assertFalse(zombi.adquirir("e", "aislada", "p2"), "no toma lugares");
+        assertThrows(IllegalStateException.class, () -> zombi.abriendo("e", "aislada", "p2",
+                SesionBd.de("u1", descriptor("e", "lectura", pg.getMappedPort(5432)))), "no abre");
+        assertTrue(zombi.adquirir("e", "otra", "q1"), "los demás participantes siguen tomando");
+        assertTrue(zombi.adquirir("e", "otra", "q2"), "el zombi no ocupa ninguno de los dos lugares");
+    }
+
+    // P0-02: nunca se releva a un participante vivo, ni al que renueva ni al que quedó ocioso tras una conexión dudosa.
+    @Test
+    void P0_02_no_releva_a_los_participantes_vivos_del_mismo_ambito() throws Exception {
+        var c = control(jedis, 3, CORTA);
+        assertTrue(c.adquirir("e", "viva", "v"));
+        anotadaAbierta(c, "viva", "v2", "u1");
+        c.dudoso("e", "viva", "v2"); // su cierre falló: el lugar queda incierto
+        anotadaAbierta(c, "ociosa", "o", "u2");
+        c.dudoso("e", "ociosa", "o"); // su única conexión; no le quedan permisos que renovar
+        for (int i = 0; i < 6; i++) {
+            Thread.sleep(250);
+            c.renovar("e", "viva", List.of("v"));
+        }
+        assertEquals(new ConciliadorCupos.Resultado(2, 0), conciliador().conciliar());
+        assertTrue(c.adquirir("e", "viva", "v3"), "la que renueva no fue relevada");
+        assertTrue(c.adquirir("e", "ociosa", "o2"), "la ociosa tampoco: nunca dejó de renovar un permiso");
+    }
+
+    // P0-02: una instancia nueva del participante relevado (generación posterior) sigue operando.
+    @Test
+    void P0_02_una_instancia_nueva_del_participante_relevado_sigue_operando() throws Exception {
+        var zombi = control(jedis, 2, CORTA);
+        anotadaAbierta(zombi, "aislada", "p", "u1");
+        Thread.sleep(1200);
+        assertEquals(new ConciliadorCupos.Resultado(1, 0), conciliador().conciliar());
+        assertFalse(zombi.adquirir("e", "aislada", "p2"), "la instancia vieja quedó relevada");
+
+        var nueva = control(jedis, 2, CORTA);
+        assertTrue(nueva.adquirir("e", "aislada", "n"));
+        nueva.abriendo("e", "aislada", "n", SesionBd.de("u1", descriptor("e", "lectura", pg.getMappedPort(5432))));
+        assertTrue(nueva.abierta("e", "aislada", "n"));
+        nueva.renovar("e", "aislada", List.of("n"));
+        assertEquals(1, nueva.enUso("e"));
+        assertEquals(new ConciliadorCupos.Resultado(0, 0), conciliador().conciliar());
+    }
+
+    // P0-02: una anotación de una versión anterior, sin participante, se concilia igual y no releva a nadie.
+    @Test
+    void P0_02_una_anotacion_sin_participante_se_concilia_sin_relevar() {
+        jedis.hset("go:e:cupo:sesiones", "viejo", "o\u001fu1\u001fe\u001fprincipal\u001flectura\u001fPOSTGRESQL://127.0.0.1:"
+                + pg.getMappedPort(5432) + "/postgres");
+        jedis.zadd("go:e:cupo", Double.POSITIVE_INFINITY, "r:viejo");
+        jedis.sadd("go:cupos", "e");
+        var c = control(jedis, 1, CORTA);
+        assertEquals("", c.anotadas("e").get(0).participante());
+        assertEquals(new ConciliadorCupos.Resultado(1, 0), conciliador().conciliar());
+        assertEquals(0, c.enUso("e"));
     }
 
     @Test

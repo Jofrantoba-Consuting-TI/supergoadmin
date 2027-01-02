@@ -111,12 +111,24 @@ namespace Jofrantoba.Go.Adapters.Cupo
         public static SesionBd De(string usuario, Descriptor d) =>
             new(false, usuario, d.Empresa, d.Fuente, d.Rol, d.Destino);
 
-        internal string Texto() => string.Join(SEP, YaAbierta ? "o" : "a", Usuario, Empresa, Fuente, Rol, Destino);
+        /// <summary>
+        /// Como se anota en Valkey: la sesion y, al final, el participante que la abrio (P0-02), para que el
+        /// conciliador sepa a quien relevar. Quien lea solo los seis primeros campos la entiende igual.
+        /// </summary>
+        internal string Texto(string participante) =>
+            string.Join(SEP, YaAbierta ? "o" : "a", Usuario, Empresa, Fuente, Rol, Destino, participante);
 
         internal static SesionBd DeTexto(string s)
         {
             string[] p = s.Split(SEP);
             return new SesionBd(p[0] == "o", p[1], p[2], p[3], p[4], p[5]);
+        }
+
+        /// <summary>El participante anotado con la sesion; vacio si la anoto una version anterior, que no lo guardaba.</summary>
+        internal static string ParticipanteDe(string s)
+        {
+            string[] p = s.Split(SEP);
+            return p.Length > 6 ? p[6] : "";
         }
     }
 
@@ -261,18 +273,26 @@ namespace Jofrantoba.Go.Adapters.Cupo
         /// <summary>El servidor de BD tarda un instante en retirar la sesion despues de que el cliente la cierra.</summary>
         private const long GraciaCierreMs = 200;
 
-        // KEYS: 1 cupo, 2 sesiones, 3 ambitos con sesiones. ARGV: 1 participante, 2 limite. Deja: n, cerrando, tiene[participante], esperan, mias.
+        // KEYS: 1 cupo, 2 sesiones, 3 ambitos con sesiones, 4 epoca, 5 relevos, 6 vencidos. ARGV: 1 participante, 2 limite.
+        // Deja: n, cerrando, tiene[participante], esperan, mias. Quien llama deja de constar como vencido.
         private const string LuaContar = @"
 local K, H, yo, limite = KEYS[1], KEYS[2], ARGV[1], tonumber(ARGV[2])
 local t = redis.call('time')
 local ahora = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local function anotar(m, ms) return redis.call('zadd', K, string.format('%.0f', ahora + tonumber(ms)), m) end
-local function caducar(ms) if redis.call('hlen', H) > 0 then redis.call('persist', K) else redis.call('pexpire', K, ms) end end
+local function caducar(ms)
+  if redis.call('hlen', H) > 0 then redis.call('persist', K) else redis.call('pexpire', K, ms); redis.call('del', KEYS[6]) end
+end
 for _, m in ipairs(redis.call('zrangebyscore', K, '-inf', string.format('%.0f', ahora))) do
-  local permiso = string.match(m, '^p:[^|]*|(.*)$') or string.match(m, '^c:(.*)$')
-  if permiso and redis.call('hexists', H, permiso) == 1 then redis.call('zadd', K, '+inf', 'r:' .. permiso) end
+  local quien, permiso = string.match(m, '^p:([^|]*)|(.*)$')
+  permiso = permiso or string.match(m, '^c:(.*)$')
+  if permiso and redis.call('hexists', H, permiso) == 1 then
+    redis.call('zadd', K, '+inf', 'r:' .. permiso)
+    if quien then redis.call('hset', KEYS[6], quien, '1') end
+  end
 end
 redis.call('zremrangebyscore', K, '-inf', string.format('%.0f', ahora))
+if yo ~= '' then redis.call('hdel', KEYS[6], yo) end
 local n, cerrando, tiene, esperan = 0, 0, {}, {}
 for _, m in ipairs(redis.call('zrange', K, 0, -1)) do
   local tipo, quien = string.match(m, '^(%a):([^|]*)')
@@ -376,8 +396,14 @@ redis.call('hset', H, ARGV[3], ARGV[4])
 return 1
 ";
 
-        // ARGV: 3 permiso, 4 sesion, 5 ambito.
+        // ARGV: 3 permiso, 4 sesion, 5 ambito, 6 generacion. Un participante relevado solo conserva lugares que aun tenga:
+        //  no vuelve a ocupar uno que el conciliador ya devolvio.
         private const string LuaDudoso = LuaContar + @"
+local relevo = redis.call('hget', KEYS[5], yo)
+if relevo and tonumber(ARGV[6]) < tonumber(relevo) and not redis.call('zscore', K, 'p:' .. yo .. '|' .. ARGV[3])
+    and not redis.call('zscore', K, 'c:' .. ARGV[3]) and not redis.call('zscore', K, 'r:' .. ARGV[3]) then
+  return 0
+end
 redis.call('zrem', K, 'p:' .. yo .. '|' .. ARGV[3], 'c:' .. ARGV[3])
 redis.call('zadd', K, '+inf', 'r:' .. ARGV[3])
 redis.call('hset', H, ARGV[3], ARGV[4])
@@ -402,17 +428,31 @@ if #h == 0 then redis.call('srem', KEYS[3], ARGV[3]) end
 return r
 ";
 
-        // ARGV: 3 vigencia, 4.. permisos. Solo los que siguen inciertos.
+        // ARGV: 3 vigencia, 4 generacion para relevar, 5.. permiso y participante. Solo libera los que siguen inciertos.
+        //  En el mismo paso releva (P0-02) a cada participante de los liberados que dejo de renovar (consta como vencido)
+        //  y no tiene permisos vigentes ni espera: si reaparece, no vuelve a ocupar esos lugares. Devuelve libres y relevados.
         private const string LuaLiberarInciertos = LuaContar + @"
-local libres = 0
-for i = 4, #ARGV do
+local espera = {}
+for _, q in ipairs(esperan) do espera[q] = true end
+local libres, vistos, relevados = 0, {}, {}
+for i = 5, #ARGV, 2 do
+  local q = ARGV[i + 1]
   if redis.call('zrem', K, 'r:' .. ARGV[i]) == 1 then
     redis.call('hdel', H, ARGV[i])
     libres = libres + 1
+    if q ~= '' and not vistos[q] then
+      vistos[q] = true
+      if not tiene[q] and not espera[q] and redis.call('hexists', KEYS[6], q) == 1 then
+        redis.call('hset', KEYS[5], q, ARGV[4])
+        redis.call('hdel', KEYS[6], q)
+        relevados[#relevados + 1] = q
+      end
+    end
   end
 end
 if redis.call('pttl', K) == -1 then caducar(tonumber(ARGV[3]) * 2) end
-return libres
+table.insert(relevados, 1, libres)
+return relevados
 ";
 
         private const string LuaContadas = LuaContar + @"return n";
@@ -473,7 +513,8 @@ return libres
         private RedisResult Ejecutar(string lua, string empresa, string participante, long limite, params RedisValue[] resto)
         {
             string clave = _prefijo + empresa + ":cupo";
-            return _db.ScriptEvaluate(lua, new RedisKey[] { clave, clave + ":sesiones", ClaveAmbitos, ClaveEpoca, clave + ":gen" },
+            return _db.ScriptEvaluate(lua,
+                new RedisKey[] { clave, clave + ":sesiones", ClaveAmbitos, ClaveEpoca, clave + ":gen", clave + ":vencidos" },
                 new RedisValue[] { participante, limite }.Concat(resto).ToArray());
         }
 
@@ -552,7 +593,7 @@ return libres
         {
             long r = Evaluar(LuaRenovar, empresa, participante,
                 new RedisValue[] { _vigenciaMs, empresa, Generacion() }.Concat(permisos.SelectMany(p =>
-                    new RedisValue[] { p, _sesiones.TryGetValue((empresa, p), out SesionBd? s) ? s.Texto() : "" })).ToArray());
+                    new RedisValue[] { p, _sesiones.TryGetValue((empresa, p), out SesionBd? s) ? s.Texto(participante) : "" })).ToArray());
             if (r == -1)
             {
                 System.Diagnostics.Trace.TraceWarning(
@@ -579,7 +620,7 @@ return libres
             {
                 return;
             }
-            if ((long)Ejecutar(LuaAbriendo, empresa, participante, 1, permiso, sesion.Texto(), empresa, Generacion()) == 0)
+            if ((long)Ejecutar(LuaAbriendo, empresa, participante, 1, permiso, sesion.Texto(participante), empresa, Generacion()) == 0)
             {
                 throw new InvalidOperationException("el permiso de cupo vencio o el participante fue relevado antes de abrir la conexion");
             }
@@ -593,7 +634,7 @@ return libres
                 return true;
             }
             SesionBd abierta = s with { YaAbierta = true };
-            if ((long)Ejecutar(LuaAbierta, empresa, participante, 1, permiso, abierta.Texto()) == 0)
+            if ((long)Ejecutar(LuaAbierta, empresa, participante, 1, permiso, abierta.Texto(participante)) == 0)
             {
                 return false;
             }
@@ -608,22 +649,46 @@ return libres
                 Liberar(empresa, participante, permiso);
                 return;
             }
-            Ejecutar(LuaDudoso, empresa, participante, 1, permiso, s.Texto(), empresa);
+            Ejecutar(LuaDudoso, empresa, participante, 1, permiso, s.Texto(participante), empresa, Generacion());
             _sesiones.TryRemove((empresa, permiso), out _);
         }
 
-        /// <summary>Una sesion anotada: <c>Incierta</c> si su replica dejo de responder; <c>Vigente</c> si la renueva.</summary>
-        internal sealed record Anotada(string Permiso, bool Vigente, bool Incierta, SesionBd Sesion);
+        /// <summary>
+        /// Una sesion anotada: <c>Incierta</c> si su replica dejo de responder; <c>Vigente</c> si la renueva.
+        /// <c>Participante</c> es quien la abrio; vacio si la anoto una version anterior.
+        /// </summary>
+        internal sealed record Anotada(string Permiso, bool Vigente, bool Incierta, SesionBd Sesion, string Participante);
 
         /// <summary>Ambitos que tienen o tuvieron sesiones anotadas.</summary>
         internal string[] Ambitos() => _db.SetMembers(ClaveAmbitos).Select(m => (string)m!).ToArray();
 
         internal List<Anotada> Anotadas(string ambito) =>
             ((string[])Ejecutar(LuaSesiones, ambito, "", 1, ambito)!).Chunk(3)
-                .Select(x => new Anotada(x[0], x[1] == "p", x[1] == "r", SesionBd.DeTexto(x[2]))).ToList();
+                .Select(x => new Anotada(x[0], x[1] == "p", x[1] == "r", SesionBd.DeTexto(x[2]), SesionBd.ParticipanteDe(x[2])))
+                .ToList();
 
-        internal int LiberarInciertos(string ambito, IEnumerable<string> permisos) =>
-            (int)Ejecutar(LuaLiberarInciertos, ambito, "", 1, permisos.Select(p => (RedisValue)p).Prepend(_vigenciaMs).ToArray());
+        /// <summary><c>Relevados</c>: participantes relevados en el mismo paso (P0-02).</summary>
+        internal readonly record struct Liberados(int Cuantos, string[] Relevados);
+
+        /// <summary>
+        /// Libera los lugares inciertos indicados, de permiso a participante, y releva en el mismo paso atomico a los
+        /// participantes que dejaron de renovar y ya no tienen ningun permiso vigente ni esperan lugar (P0-02).
+        /// </summary>
+        internal Liberados LiberarInciertos(string ambito, IReadOnlyList<(string Permiso, string Participante)> permisos)
+        {
+            bool conParticipante = permisos.Any(x => !string.IsNullOrEmpty(x.Participante));
+            RedisValue generacion = conParticipante ? (long)_db.StringIncrement(_prefijo + "cupos:gen-seq") : 0;
+            RedisResult[] r = (RedisResult[])Ejecutar(LuaLiberarInciertos, ambito, "", 1,
+                new RedisValue[] { _vigenciaMs, generacion }.Concat(permisos.SelectMany(x =>
+                    new RedisValue[] { x.Permiso, x.Participante ?? "" })).ToArray())!;
+            string[] relevados = r.Skip(1).Select(x => (string)x!).ToArray();
+            if (relevados.Length > 0)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    $"participantes relevados en {ambito}: dejaron de renovar y sus sesiones ya no estan: {string.Join(", ", relevados)}");
+            }
+            return new Liberados((int)r[0], relevados);
+        }
 
         public void Fencer(string empresa, string participante) =>
             // una generacion nueva, mayor que la de cualquier instancia viva de este participante: las releva a todas.
@@ -887,6 +952,12 @@ return libres
     /// <para>Va en el plano de control, no en las aplicaciones: necesita la conexion administrativa del
     /// <see cref="ITerminadorSesiones"/>. Se pone en marcha con <see cref="Programar"/>; varias
     /// instancias no se estorban.</para>
+    /// <para>Al devolver los lugares de un participante que <b>dejo de renovar</b> (se le vencio un permiso y no volvio
+    /// a llamar), no tiene permisos vigentes ni espera lugar, lo <b>releva</b> en el mismo paso atomico
+    /// (<see cref="IControlCupos.Fencer"/>, P0-02): si ese zombi reaparece, no toma, no renueva ni abre, y sus permisos
+    /// viejos no resucitan. A un participante vivo no se le releva: el que renueva no consta como vencido, y el que
+    /// quedo ocioso tras una conexion dudosa tampoco, porque nunca se le vencio nada. Una instancia nueva del mismo
+    /// participante, con una generacion posterior, sigue operando.</para>
     /// <para>Con un usuario por conexion (credenciales de OpenBao) la comprobacion es exacta. Con un usuario compartido
     /// se liberan los que sobran: nunca quedan menos lugares ocupados que sesiones. Si ese usuario tambien se usa fuera
     /// de GO, o en otra base del mismo servidor, esas sesiones retienen lugares de mas.</para>
@@ -974,13 +1045,14 @@ return libres
             List<ControlCuposValkey.Anotada> despues = _control.Anotadas(ambito);
             // Abiertas durante todo el conteo: esas sesiones ya tienen quien responda por ellas.
             int conDueno = Vigentes(despues, grupo).Count(vigentesAntes.Contains);
-            Dictionary<string, SesionBd> siguen = despues.Where(a => a.Incierta && Grupo(a) == grupo)
-                .ToDictionary(a => a.Permiso, a => a.Sesion);
-            string[] libres = inciertas.Select(a => a.Permiso).Where(siguen.ContainsKey)
-                .Where(p => siguen[p].YaAbierta || !PrimeraVez((ambito, p), abriendo))
+            Dictionary<string, ControlCuposValkey.Anotada> siguen = despues.Where(a => a.Incierta && Grupo(a) == grupo)
+                .ToDictionary(a => a.Permiso);
+            (string, string)[] libres = inciertas.Select(a => a.Permiso).Where(siguen.ContainsKey)
+                .Where(p => siguen[p].Sesion.YaAbierta || !PrimeraVez((ambito, p), abriendo))
                 .OrderBy(p => p, StringComparer.Ordinal) // en orden: dos conciliadores eligen los mismos
-                .Take(Math.Max(0, conDueno + siguen.Count - enLaBd)).ToArray();
-            return libres.Length == 0 ? 0 : _control.LiberarInciertos(ambito, libres);
+                .Take(Math.Max(0, conDueno + siguen.Count - enLaBd))
+                .Select(p => (p, siguen[p].Participante)).ToArray(); // cada permiso con quien lo anoto
+            return libres.Length == 0 ? 0 : _control.LiberarInciertos(ambito, libres).Cuantos;
         }
 
         /// <summary>Si se detuvo justo al abrir, la sesion podria aparecer un instante despues: se espera a otra pasada.</summary>
@@ -1012,10 +1084,10 @@ return libres
             int liberados = 0;
             foreach (string ambito in _control.Ambitos())
             {
-                string[] suyos = _control.Anotadas(ambito)
+                (string, string)[] suyos = _control.Anotadas(ambito)
                     .Where(a => a.Incierta && a.Sesion.Empresa == empresa && a.Sesion.Fuente == fuente)
-                    .Select(a => a.Permiso).ToArray();
-                int n = suyos.Length == 0 ? 0 : _control.LiberarInciertos(ambito, suyos);
+                    .Select(a => (a.Permiso, a.Participante)).ToArray();
+                int n = suyos.Length == 0 ? 0 : _control.LiberarInciertos(ambito, suyos).Cuantos;
                 liberados += ambito == ambitoBase ? n : 0;
             }
             System.Diagnostics.Trace.TraceWarning($"{operador} libero sin comprobar {liberados} lugares de {empresa}/{fuente}: {motivo}");

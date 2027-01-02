@@ -44,6 +44,12 @@ internal static class Cert
     static async Task<int> Main(string[] args)
     {
         string esc = args.Length > 0 ? args[0].ToLowerInvariant() : "all";
+        if (esc == "trabajador-cupo") return Multiproceso.Trabajador(args[1..]); // un pool .NET de "multiproceso"
+        if (esc == "multiproceso") // aparte: lanza procesos y exige GO_CERT_MULTIPROCESO=1
+        {
+            Console.WriteLine("== Certificacion multiproceso del cupo con relevo (P0-01/02) ==\n");
+            return await Multiproceso.Ejecutar() == false ? 1 : 0;
+        }
         Console.WriteLine("== Certificacion de alta transaccionalidad · SDK GO sobre PostgreSQL real ==\n");
 
         if (esc is "all" or "baseline") await Baseline();

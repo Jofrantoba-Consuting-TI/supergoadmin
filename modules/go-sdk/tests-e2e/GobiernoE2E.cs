@@ -158,7 +158,10 @@ namespace Jofrantoba.Go.Sdk.E2E
         {
             string jar = Path.Combine(Modulos, "go-gobierno/java/target/go-gobierno-0.1.0.jar");
             Assert.True(File.Exists(jar), "falta el servicio: ejecuta mvn package en go-gobierno/java");
-            var i = new ProcessStartInfo("java") { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
+            // Como Maven: se prefiere el JDK de JAVA_HOME; el java del PATH puede ser otra versión (el servicio exige Java 21).
+            string? home = Environment.GetEnvironmentVariable("JAVA_HOME");
+            string java = string.IsNullOrEmpty(home) ? "java" : Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+            var i = new ProcessStartInfo(java) { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
             foreach (string a in new[] { "-Xmx128m", "-jar", jar }.Concat(orden)) { i.ArgumentList.Add(a); }
             foreach ((string n, string v) in new[]
             {

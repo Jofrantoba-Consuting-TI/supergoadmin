@@ -86,7 +86,7 @@ public final class ProveedorCredencialRuntimeSqlServer implements ProveedorCrede
         try {
             c.setCatalog(base);
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("DROP USER IF EXISTS [" + usuario + "]");
+                s.executeUpdate("DROP USER IF EXISTS [" + usuario + "]"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
             }
         } catch (SQLException ignora) {
             // el borrado del login cubre el resto
@@ -94,7 +94,7 @@ public final class ProveedorCredencialRuntimeSqlServer implements ProveedorCrede
         try {
             c.setCatalog("master");
             try (Statement s = c.createStatement()) {
-                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario + "') DROP LOGIN [" + usuario + "]");
+                s.executeUpdate("IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" + usuario + "') DROP LOGIN [" + usuario + "]"); // nosemgrep: java.lang.security.audit.formatted-sql-string.formatted-sql-string -- DDL con identificador generado por el runtime o validado por patron; el motor no admite parametros en DDL
             }
         } catch (SQLException ignora) {
             // nada más que hacer

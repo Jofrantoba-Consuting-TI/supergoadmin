@@ -7,6 +7,7 @@ import com.jofrantoba.go.contracts.puerto.TerminadorSesiones;
 
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +23,13 @@ import java.util.stream.Collectors;
  *
  * <p>Va en el plano de control, no en las aplicaciones: necesita la conexión administrativa del
  * {@link TerminadorSesiones}. Se pone en marcha con {@link #programar}; varias instancias no se estorban.
+ *
+ * <p>Al devolver los lugares de un participante que <b>dejó de renovar</b> (se le venció un permiso y no volvió a
+ * llamar), no tiene permisos vigentes ni espera lugar, lo <b>releva</b> en el mismo paso atómico
+ * ({@link ControlCupos#fencer}, P0-02): si ese zombi reaparece, no toma, no renueva ni abre, y sus permisos viejos no
+ * resucitan. A un participante vivo no se le releva: el que renueva no consta como vencido, y el que quedó ocioso tras
+ * una conexión dudosa tampoco, porque nunca se le venció nada. Una instancia nueva del mismo participante, con una
+ * generación posterior, sigue operando.
  *
  * <p>Con un usuario por conexión (credenciales de OpenBao) la comprobación es exacta. Con un usuario compartido se
  * liberan los que sobran: nunca quedan menos lugares ocupados que sesiones. Si ese usuario también se usa fuera de GO,
@@ -109,13 +117,20 @@ public final class ConciliadorCupos {
         List<String> libres = inciertas.stream().map(ControlCuposValkey.Anotada::permiso).filter(siguen::containsKey)
                 .filter(p -> siguen.get(p).sesion().abierta() || !primeraVez(ambito + '|' + p, abriendo))
                 .sorted().limit(Math.max(0, sobran)).toList(); // en orden: dos conciliadores eligen los mismos
-        return libres.isEmpty() ? 0 : control.liberarInciertos(ambito, libres);
+        return libres.isEmpty() ? 0 : control.liberarInciertos(ambito, deQuien(libres, siguen)).cuantos();
     }
 
     /** Si se detuvo justo al abrir, la sesión podría aparecer un instante después: se espera a otra pasada. */
     private boolean primeraVez(String permiso, Set<String> abriendo) {
         abriendo.add(permiso);
         return !abriendoAntes.contains(permiso);
+    }
+
+    /** Cada permiso con el participante que lo anotó, en el mismo orden. */
+    private static Map<String, String> deQuien(List<String> permisos, Map<String, ControlCuposValkey.Anotada> anotadas) {
+        Map<String, String> r = new LinkedHashMap<>();
+        permisos.forEach(p -> r.put(p, anotadas.get(p).participante()));
+        return r;
     }
 
     private static Set<String> vigentes(List<ControlCuposValkey.Anotada> todas, Grupo grupo) {
@@ -138,10 +153,11 @@ public final class ConciliadorCupos {
         String base = Fuentes.ambitoCupo(empresa, fuente);
         int liberados = 0;
         for (String ambito : control.ambitos()) {
-            List<String> suyos = control.anotadas(ambito).stream()
+            Map<String, String> suyos = new LinkedHashMap<>();
+            control.anotadas(ambito).stream()
                     .filter(a -> a.incierta() && a.sesion().empresa().equals(empresa) && a.sesion().fuente().equals(fuente))
-                    .map(ControlCuposValkey.Anotada::permiso).toList();
-            int n = suyos.isEmpty() ? 0 : control.liberarInciertos(ambito, suyos);
+                    .forEach(a -> suyos.put(a.permiso(), a.participante()));
+            int n = suyos.isEmpty() ? 0 : control.liberarInciertos(ambito, suyos).cuantos();
             liberados += ambito.equals(base) ? n : 0;
         }
         LOG.log(System.Logger.Level.WARNING, "{0} liberó sin comprobar {1} lugares de {2}/{3}: {4}",

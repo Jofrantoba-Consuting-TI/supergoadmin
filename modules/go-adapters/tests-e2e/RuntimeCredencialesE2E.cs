@@ -179,7 +179,8 @@ namespace Jofrantoba.Go.Adapters.E2E
             }
             await using var c = new OracleBuilder().WithImage("gvenzl/oracle-xe:21.3.0-slim-faststart").WithPassword(Clave).Build();
             await c.StartAsync();
-            string adminCs = new OracleConnectionStringBuilder(c.GetConnectionString()) { Pooling = false }.ConnectionString;
+            // El usuario por defecto de Testcontainers es la cuenta de aplicación (sin CREATE ROLE): el admin es SYSTEM, como en Java.
+            string adminCs = new OracleConnectionStringBuilder(c.GetConnectionString()) { UserID = "system", Password = Clave, Pooling = false }.ConnectionString;
             using (var a = new OracleConnection(adminCs))
             {
                 a.Open();
@@ -213,7 +214,7 @@ namespace Jofrantoba.Go.Adapters.E2E
         private static void Ejecutar(DbConnection c, string sql)
         {
             using DbCommand cmd = c.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
             cmd.ExecuteNonQuery();
         }
 
@@ -223,7 +224,7 @@ namespace Jofrantoba.Go.Adapters.E2E
             try
             {
                 using DbCommand cmd = c.CreateCommand();
-                cmd.CommandText = sql;
+                cmd.CommandText = sql; // nosemgrep: csharp.lang.security.sqli.csharp-sqli.csharp-sqli -- SQL fijo de la prueba
                 return cmd.ExecuteScalar();
             }
             finally

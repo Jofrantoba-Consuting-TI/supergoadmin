@@ -41,7 +41,7 @@ final class VerificadorOracle {
             byte[] sal = new byte[10];
             RNG.nextBytes(sal);
             byte[] clave = new String(password).getBytes(StandardCharsets.UTF_8);
-            MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+            MessageDigest sha1 = MessageDigest.getInstance("SHA-1"); // nosemgrep: java.lang.security.audit.crypto.use-of-sha1.use-of-sha1 -- lo exige el formato del verificador Oracle 11g (S:); el 12c (T:) usa PBKDF2-SHA512
             sha1.update(clave);
             sha1.update(sal);
             byte[] h = sha1.digest(); // 20 bytes

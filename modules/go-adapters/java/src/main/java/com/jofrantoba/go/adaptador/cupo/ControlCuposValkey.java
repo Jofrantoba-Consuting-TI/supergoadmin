@@ -23,6 +23,9 @@ import java.util.function.ToLongFunction;
  * e:{participante}             alguien espera un lugar
  * </pre>
  *
+ * <p>{@code …:cupo:vencidos} anota a los participantes a los que se les venció un permiso con sesión; cualquier llamada
+ * suya los borra de ahí. Así el conciliador distingue a quien dejó de renovar de quien sigue vivo (P0-02).
+ *
  * <p>Un permiso vencido pasa a incierto si se anotó su sesión ({@code …:cupo:sesiones}, permiso →
  * {@link SesionBd}). Lo libera {@link ConciliadorCupos} al comprobar el cierre, o vuelve a ser normal
  * si la réplica reaparece. También queda incierto el lugar de una conexión que falló al abrir o al cerrar.
@@ -41,18 +44,26 @@ public final class ControlCuposValkey implements ControlCupos {
     /** El servidor de BD tarda un instante en retirar la sesión después de que el cliente la cierra. */
     private static final Duration GRACIA_CIERRE = Duration.ofMillis(200);
 
-    // KEYS: 1 cupo, 2 sesiones, 3 ámbitos con sesiones, 4 época. ARGV: 1 participante, 2 límite. Deja: n, cerrando, tiene[participante], esperan, mias.
+    // KEYS: 1 cupo, 2 sesiones, 3 ámbitos con sesiones, 4 época, 5 relevos, 6 vencidos. ARGV: 1 participante, 2 límite.
+    // Deja: n, cerrando, tiene[participante], esperan, mias. Quien llama deja de constar como vencido.
     private static final String LUA_CONTAR = """
             local K, H, yo, limite = KEYS[1], KEYS[2], ARGV[1], tonumber(ARGV[2])
             local t = redis.call('time')
             local ahora = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
             local function anotar(m, ms) return redis.call('zadd', K, string.format('%.0f', ahora + tonumber(ms)), m) end
-            local function caducar(ms) if redis.call('hlen', H) > 0 then redis.call('persist', K) else redis.call('pexpire', K, ms) end end
+            local function caducar(ms)
+              if redis.call('hlen', H) > 0 then redis.call('persist', K) else redis.call('pexpire', K, ms); redis.call('del', KEYS[6]) end
+            end
             for _, m in ipairs(redis.call('zrangebyscore', K, '-inf', string.format('%.0f', ahora))) do
-              local permiso = string.match(m, '^p:[^|]*|(.*)$') or string.match(m, '^c:(.*)$')
-              if permiso and redis.call('hexists', H, permiso) == 1 then redis.call('zadd', K, '+inf', 'r:' .. permiso) end
+              local quien, permiso = string.match(m, '^p:([^|]*)|(.*)$')
+              permiso = permiso or string.match(m, '^c:(.*)$')
+              if permiso and redis.call('hexists', H, permiso) == 1 then
+                redis.call('zadd', K, '+inf', 'r:' .. permiso)
+                if quien then redis.call('hset', KEYS[6], quien, '1') end
+              end
             end
             redis.call('zremrangebyscore', K, '-inf', string.format('%.0f', ahora))
+            if yo ~= '' then redis.call('hdel', KEYS[6], yo) end
             local n, cerrando, tiene, esperan = 0, 0, {}, {}
             for _, m in ipairs(redis.call('zrange', K, 0, -1)) do
               local tipo, quien = string.match(m, '^(%a):([^|]*)')
@@ -156,8 +167,14 @@ public final class ControlCuposValkey implements ControlCupos {
             return 1
             """;
 
-    // ARGV: 3 permiso, 4 sesión, 5 ámbito.
+    // ARGV: 3 permiso, 4 sesión, 5 ámbito, 6 generación. Un participante relevado solo conserva lugares que aún tenga:
+    //  no vuelve a ocupar uno que el conciliador ya devolvió.
     private static final String LUA_DUDOSO = LUA_CONTAR + """
+            local relevo = redis.call('hget', KEYS[5], yo)
+            if relevo and tonumber(ARGV[6]) < tonumber(relevo) and not redis.call('zscore', K, 'p:' .. yo .. '|' .. ARGV[3])
+                and not redis.call('zscore', K, 'c:' .. ARGV[3]) and not redis.call('zscore', K, 'r:' .. ARGV[3]) then
+              return 0
+            end
             redis.call('zrem', K, 'p:' .. yo .. '|' .. ARGV[3], 'c:' .. ARGV[3])
             redis.call('zadd', K, '+inf', 'r:' .. ARGV[3])
             redis.call('hset', H, ARGV[3], ARGV[4])
@@ -182,17 +199,31 @@ public final class ControlCuposValkey implements ControlCupos {
             return r
             """;
 
-    // ARGV: 3 vigencia, 4.. permisos. Solo los que siguen inciertos.
+    // ARGV: 3 vigencia, 4 generación para relevar, 5.. permiso y participante. Solo libera los que siguen inciertos.
+    //  En el mismo paso releva (P0-02) a cada participante de los liberados que dejó de renovar (consta como vencido) y
+    //  no tiene permisos vigentes ni espera: si reaparece, no vuelve a ocupar esos lugares. Devuelve libres y relevados.
     private static final String LUA_LIBERAR_INCIERTOS = LUA_CONTAR + """
-            local libres = 0
-            for i = 4, #ARGV do
+            local espera = {}
+            for _, q in ipairs(esperan) do espera[q] = true end
+            local libres, vistos, relevados = 0, {}, {}
+            for i = 5, #ARGV, 2 do
+              local q = ARGV[i + 1]
               if redis.call('zrem', K, 'r:' .. ARGV[i]) == 1 then
                 redis.call('hdel', H, ARGV[i])
                 libres = libres + 1
+                if q ~= '' and not vistos[q] then
+                  vistos[q] = true
+                  if not tiene[q] and not espera[q] and redis.call('hexists', KEYS[6], q) == 1 then
+                    redis.call('hset', KEYS[5], q, ARGV[4])
+                    redis.call('hdel', KEYS[6], q)
+                    relevados[#relevados + 1] = q
+                  end
+                end
               end
             end
             if redis.call('pttl', K) == -1 then caducar(tonumber(ARGV[3]) * 2) end
-            return libres
+            table.insert(relevados, 1, libres)
+            return relevados
             """;
 
     private static final String LUA_CONTADAS = LUA_CONTAR + "return n";
@@ -268,7 +299,8 @@ public final class ControlCuposValkey implements ControlCupos {
         List<String> args = new ArrayList<>(List.of(participante, String.valueOf(limite)));
         args.addAll(List.of(resto));
         String clave = prefijo + empresa + ":cupo";
-        return jedis.eval(lua, List.of(clave, clave + ":sesiones", claveAmbitos(), claveEpoca(), clave + ":gen"), args);
+        return jedis.eval(lua, List.of(clave, clave + ":sesiones", claveAmbitos(), claveEpoca(), clave + ":gen",
+                clave + ":vencidos"), args);
     }
 
     /**
@@ -354,7 +386,7 @@ public final class ControlCuposValkey implements ControlCupos {
         for (String p : permisos) {
             SesionBd s = sesiones.get(propia(empresa, p));
             args.add(p);
-            args.add(s == null ? "" : s.texto());
+            args.add(s == null ? "" : s.texto(participante));
         }
         long r = evaluar(LUA_RENOVAR, empresa, participante, args.toArray(String[]::new));
         if (r == -1) {
@@ -385,7 +417,7 @@ public final class ControlCuposValkey implements ControlCupos {
         if (!retiene) {
             return;
         }
-        if ((Long) ejecutar(LUA_ABRIENDO, empresa, participante, 1, permiso, sesion.texto(), empresa,
+        if ((Long) ejecutar(LUA_ABRIENDO, empresa, participante, 1, permiso, sesion.texto(participante), empresa,
                 String.valueOf(generacion())) == 0) {
             throw new IllegalStateException("el permiso de cupo venció o el participante fue relevado antes de abrir la conexión");
         }
@@ -398,7 +430,7 @@ public final class ControlCuposValkey implements ControlCupos {
         if (s == null) {
             return true;
         }
-        if ((Long) ejecutar(LUA_ABIERTA, empresa, participante, 1, permiso, s.yaAbierta().texto()) == 0) {
+        if ((Long) ejecutar(LUA_ABIERTA, empresa, participante, 1, permiso, s.yaAbierta().texto(participante)) == 0) {
             return false;
         }
         sesiones.replace(propia(empresa, permiso), s.yaAbierta()); // después: hasta aquí, renovar no la recuperaría
@@ -412,12 +444,15 @@ public final class ControlCuposValkey implements ControlCupos {
             liberar(empresa, participante, permiso);
             return;
         }
-        ejecutar(LUA_DUDOSO, empresa, participante, 1, permiso, s.texto(), empresa);
+        ejecutar(LUA_DUDOSO, empresa, participante, 1, permiso, s.texto(participante), empresa, String.valueOf(generacion()));
         sesiones.remove(propia(empresa, permiso));
     }
 
-    /** Una sesión anotada: {@code incierta} si su réplica dejó de responder; {@code vigente} si la renueva. */
-    record Anotada(String permiso, boolean vigente, boolean incierta, SesionBd sesion) {
+    /**
+     * Una sesión anotada: {@code incierta} si su réplica dejó de responder; {@code vigente} si la renueva.
+     * {@code participante} es quien la abrió; vacío si la anotó una versión anterior.
+     */
+    record Anotada(String permiso, boolean vigente, boolean incierta, SesionBd sesion, String participante) {
     }
 
     /** Ámbitos que tienen o tuvieron sesiones anotadas. */
@@ -430,15 +465,36 @@ public final class ControlCuposValkey implements ControlCupos {
         List<Anotada> todas = new ArrayList<>();
         for (int i = 0; i < r.size(); i += 3) {
             String tipo = (String) r.get(i + 1);
-            todas.add(new Anotada((String) r.get(i), tipo.equals("p"), tipo.equals("r"), SesionBd.deTexto((String) r.get(i + 2))));
+            String texto = (String) r.get(i + 2);
+            todas.add(new Anotada((String) r.get(i), tipo.equals("p"), tipo.equals("r"), SesionBd.deTexto(texto),
+                    SesionBd.participanteDe(texto)));
         }
         return todas;
     }
 
-    int liberarInciertos(String ambito, Collection<String> permisos) {
-        List<String> args = new ArrayList<>(List.of(ms(vigencia)));
-        args.addAll(permisos);
-        return ((Long) ejecutar(LUA_LIBERAR_INCIERTOS, ambito, "", 1, args.toArray(String[]::new))).intValue();
+    /** @param relevados participantes relevados en el mismo paso (P0-02) */
+    record Liberados(int cuantos, List<String> relevados) {
+    }
+
+    /**
+     * Libera los lugares inciertos indicados, de permiso a participante, y releva en el mismo paso atómico a los
+     * participantes que dejaron de renovar y ya no tienen ningún permiso vigente ni esperan lugar (P0-02).
+     */
+    Liberados liberarInciertos(String ambito, Map<String, String> permisos) {
+        boolean conParticipante = permisos.values().stream().anyMatch(q -> q != null && !q.isEmpty());
+        List<String> args = new ArrayList<>(List.of(ms(vigencia),
+                conParticipante ? String.valueOf(jedis.incr(prefijo + "cupos:gen-seq")) : "0"));
+        permisos.forEach((p, q) -> {
+            args.add(p);
+            args.add(q == null ? "" : q);
+        });
+        List<?> r = (List<?>) ejecutar(LUA_LIBERAR_INCIERTOS, ambito, "", 1, args.toArray(String[]::new));
+        List<String> relevados = r.subList(1, r.size()).stream().map(String.class::cast).toList();
+        if (!relevados.isEmpty()) {
+            LOG.log(System.Logger.Level.WARNING, "participantes relevados en {0}: dejaron de renovar y sus sesiones ya no están: {1}",
+                    ambito, relevados);
+        }
+        return new Liberados(((Long) r.get(0)).intValue(), relevados);
     }
 
     @Override
