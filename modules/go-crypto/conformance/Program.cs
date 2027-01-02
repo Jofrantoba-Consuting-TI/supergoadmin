@@ -11,7 +11,7 @@ using Jofrantoba.Go.Crypto;
 // Uso: dotnet run [ruta-vectores]
 
 string path = args.Length > 0 ? args[0] : "../vectors/go-sym-1-vectors.json";
-int fail = 0, pending = 0, ok = 0;
+int fail = 0, pending = 0, ok = 0, omitidos = 0;
 
 // ---------- (A) Paridad simetrica GO-SYM-1 ----------
 Console.WriteLine("== Paridad simetrica (GO-SYM-1) ==");
@@ -141,7 +141,15 @@ else Console.WriteLine("  [ML-KEM]  no soportado en esta plataforma");
 // ---------- (C) Interoperabilidad PQC Java <-> .NET ----------
 Console.WriteLine("\n== Interoperabilidad PQC (Java <-> .NET) ==");
 string pathPqc = Path.Combine(Path.GetDirectoryName(path)!, "go-pqc-1-vectors.json");
-if (!GoPqc.FirmaDisponible || !GoPqc.KemDisponible || !File.Exists(pathPqc))
+// .NET 10 no implementa ML-DSA/ML-KEM en macOS. Solo con GO_CONFORMIDAD_SIN_PQC=1, y solo si la plataforma no los
+// soporta, la parte PQC se omite en vez de fallar: donde hay PQC se exige siempre, tenga o no la variable.
+bool sinPqcEnPlataforma = !GoPqc.FirmaDisponible || !GoPqc.KemDisponible;
+if (sinPqcEnPlataforma && Environment.GetEnvironmentVariable("GO_CONFORMIDAD_SIN_PQC") == "1")
+{
+    Console.WriteLine("  [OMITIDO] sin PQC en la plataforma (GO_CONFORMIDAD_SIN_PQC=1): se certifica en Linux y Windows");
+    omitidos++;
+}
+else if (sinPqcEnPlataforma || !File.Exists(pathPqc))
 {
     Console.Error.WriteLine("  [FAIL] sin PQC en la plataforma o sin " + pathPqc);
     fail++;
@@ -206,8 +214,8 @@ else
     }
 }
 
-Console.WriteLine($"\nRESUMEN -> OK={ok} PEND={pending} FAIL={fail}");
+Console.WriteLine($"\nRESUMEN -> OK={ok} PEND={pending} FAIL={fail}" + (omitidos > 0 ? $" OMITIDO={omitidos}" : ""));
 if (fail > 0) return 1;
 if (pending > 0) { Console.Error.WriteLine("Simetrico pendiente: corre la referencia Java (mvn test) y reintenta."); return 2; }
-Console.WriteLine("Conformidad OK (simetrico + PQC).");
+Console.WriteLine(omitidos > 0 ? "Conformidad OK (solo simetrico: PQC omitida en esta plataforma)." : "Conformidad OK (simetrico + PQC).");
 return 0;
